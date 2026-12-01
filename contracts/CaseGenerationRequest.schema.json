@@ -233,7 +233,7 @@
           }
         },
         "regenerate": {
-          "description": "Regenerate parts of the case or plan; entries run concurrently. Absent (and no `accept`): generate the case from the plan.",
+          "description": "Regenerate parts of the case or plan; entries run concurrently. Absent: generate the case from the plan.",
           "minItems": 1,
           "maxItems": 20,
           "type": "array",
@@ -376,13 +376,6 @@
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 4000
-              },
-              "alts": {
-                "description": "The target unit's current parts' `alt`, from the case. Required at unit and part depth.",
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
               }
             },
             "required": [
@@ -390,18 +383,146 @@
             ]
           }
         },
-        "accept": {
-          "description": "Fields of the pending proposal to apply.",
-          "minItems": 1,
-          "type": "array",
-          "items": {
-            "type": "string",
-            "enum": [
-              "patient",
-              "chiefComplaint",
-              "anamnesis",
-              "procedures"
-            ]
+        "current": {
+          "description": "Regenerate on a case: the case as it is now. Required for a refine, and for any unit or part path.",
+          "type": "object",
+          "properties": {
+            "patient": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "age": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "height": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "weight": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "gender": {
+                  "type": "string",
+                  "enum": [
+                    "male",
+                    "female"
+                  ]
+                }
+              },
+              "required": [
+                "name",
+                "age",
+                "height",
+                "weight",
+                "gender"
+              ]
+            },
+            "chiefComplaint": {
+              "minItems": 1,
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string"
+                  },
+                  "alt": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "alt"
+                ]
+              }
+            },
+            "anamnesis": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "category": {
+                    "type": "string"
+                  },
+                  "parts": {
+                    "minItems": 1,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string"
+                        },
+                        "alt": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "alt"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "category",
+                  "parts"
+                ]
+              }
+            },
+            "procedures": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      }
+                    ],
+                    "description": "As in the path: catalogue `code`, or `order`"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "parts": {
+                    "minItems": 1,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string"
+                        },
+                        "alt": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "alt"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "code",
+                  "name",
+                  "parts"
+                ]
+              }
+            }
           }
         }
       },

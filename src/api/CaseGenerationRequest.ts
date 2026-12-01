@@ -8,6 +8,7 @@ import { DifficultySchema } from "@/core/graph/shared/domain/Difficulty.js";
 import { z } from "zod/v4";
 import { UserInstructionsSchema } from "@/core/graph/shared/domain/UserInstructions.js";
 import type { Config } from "@/core/graph/config.js";
+import { PatientSchema } from "@/core/graph/shared/domain/Patient.js";
 import { LLMConfigSchema } from "@/core/graph/shared/domain/LLMConfig.js";
 import { JobIdSchema } from "./JobId.js";
 import { RunModeSchema } from "@/core/graph/shared/domain/RunMode.js";
@@ -94,14 +95,38 @@ export const RegenerateSchema = z.object({
     .describe(
       "Refine: what to change, in the request language. Absent: reroll, same inputs again."
     ),
-  alts: z
-    .array(z.string())
-    .optional()
-    .describe(
-      "The target unit's current parts' `alt`, from the case. Required at unit and part depth."
-    ),
 });
 export type Regenerate = z.infer<typeof RegenerateSchema>;
+
+/** A part as the case holds it now: its MIME and its `alt` (request language). */
+const CurrentPartsSchema = z
+  .array(z.object({ type: z.string(), alt: z.string() }))
+  .min(1);
+
+/**
+ * The case as it is now (#272), text only: manual edits and accepted
+ * regenerations the static context cannot know. Wins over the plan's
+ * sections wherever present; holds exactly the fields the client locks.
+ */
+export const CurrentCaseSchema = z.object({
+  patient: PatientSchema.optional(),
+  chiefComplaint: CurrentPartsSchema.optional(),
+  anamnesis: z
+    .array(z.object({ category: z.string(), parts: CurrentPartsSchema }))
+    .optional(),
+  procedures: z
+    .array(
+      z.object({
+        code: procedure.describe(
+          "As in the path: catalogue `code`, or `order`"
+        ),
+        name: z.string(),
+        parts: CurrentPartsSchema,
+      })
+    )
+    .optional(),
+});
+export type CurrentCase = z.infer<typeof CurrentCaseSchema>;
 
 /** LLM rules shared by both shapes. */
 function withLlmRules<T extends z.ZodType<{ llmConfig?: unknown }>>(
@@ -168,7 +193,7 @@ function makeShapes(config: Config, icd: boolean) {
       jobId,
       language,
       difficulty: difficulty.describe(
-        "Overrides the difficulty of the first call, kept in `context`."
+        "Not kept in `context`: send it on every call (default 'medium')."
       ),
       llmConfig,
       context: z
@@ -194,13 +219,11 @@ function makeShapes(config: Config, icd: boolean) {
         .optional()
         .describe(
           "Regenerate parts of the case or plan; entries run concurrently. " +
-            "Absent (and no `accept`): generate the case from the plan."
+            "Absent: generate the case from the plan."
         ),
-      accept: z
-        .array(GenerationFlagSchema)
-        .min(1)
-        .optional()
-        .describe("Fields of the pending proposal to apply."),
+      current: CurrentCaseSchema.optional().describe(
+        "Regenerate on a case: the case as it is now. Required for a refine, and for any unit or part path."
+      ),
     }),
     config
   );

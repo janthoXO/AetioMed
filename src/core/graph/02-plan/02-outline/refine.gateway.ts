@@ -23,31 +23,12 @@ import {
 } from "@/core/graph/shared/outline/segments.js";
 import { rubric, type Recipe } from "./recipe.js";
 
-/** How far a refine reaches (#272): case facts, one unit's plan, or wording only. */
-export const RefineLevelSchema = z.enum(["outline", "plan", "render"]);
-export type RefineLevel = z.infer<typeof RefineLevelSchema>;
-
-export type Refinement = {
-  level: RefineLevel;
-  why: string;
-  /** Sections whose facts must change, by heading segment index. */
-  affected: { index: number; why: string }[];
-  /** New bodies of the changed sections only, by heading segment index. */
-  sections: Map<number, string>;
-};
-
-const LEVELS: Record<RefineLevel, string> = {
-  outline: `"outline": the request changes case facts in the outline (e.g. "make the patient a child", "the finding should look like in a child"). Rewrite every section that must change so the whole outline stays consistent, including sections other than the target.`,
-  plan: `"plan": the request changes only what the target states or how its facts are split into parts, and the outline still holds as written (e.g. "use the SCP codes of an anterior STEMI" when the outline already says anterior STEMI). A change that contradicts the Procedures strategy or the diagnosis is "outline", never "plan".`,
-  render: `"render": the request changes presentation only, never a fact (e.g. "shorter", "more formal").`,
-};
-
 /**
- * Refiner (#272): one structured call that picks the lowest level a request
- * reaches and, at outline level, rewrites only the sections that change.
- * Sections are named by heading line and mapped back to segment indices here:
- * an index is arbitrary to a model, a heading is not. Also the judge loop's
- * revision step (`levels: ["outline"]`, judge feedback as the request).
+ * Outline refiner (#272): one structured call that rewrites only the sections
+ * a request changes. Sections are named by heading line and mapped back to
+ * segment indices here: an index is arbitrary to a model, a heading is not.
+ * Plan-review comments, and the judge loop's revision step (judge feedback
+ * as the request). Returns the new bodies by heading segment index.
  */
 export async function refineOutline(
   runtime: GraphRuntime,
@@ -58,33 +39,27 @@ export async function refineOutline(
     recipe: Recipe;
     /** What the request is about, e.g. "the whole outline", "procedure 'Chest X-ray', part 1". */
     target: string;
-    /** Current parts' content of the target, when it is a unit or part. */
-    alts?: string[] | undefined;
     request: string;
-    levels: RefineLevel[];
     /** Language the plan's bodies are written in; new bodies too. */
     language: Language | undefined;
     call: { role: LlmRole; temperature: LlmTemperature };
   },
   context?: RequestContext
-): Promise<Refinement> {
+): Promise<Map<number, string>> {
   const headings = sectionHeadings(input.plan);
   const heading = z.enum(
     headings.map((h) => h.heading) as [string, ...string[]]
   );
-  const level = z.enum(input.levels as [RefineLevel, ...RefineLevel[]]);
   const schema = z.object({
-    level: level.describe("Lowest level the request reaches"),
-    why: z.string().describe("One sentence: why this level"),
     affected: z
       .array(z.object({ heading, why: z.string() }))
       .describe(
-        'Level "outline" only, written FIRST: every section whose facts must change for the outline to stay consistent, with what changes in it. Empty otherwise.'
+        "Written FIRST: every section whose facts must change for the outline to stay consistent, with what changes in it."
       ),
     sections: z
       .array(z.object({ heading, text: z.string() }))
       .describe(
-        'Level "outline" only: the complete new body of every affected section, without its heading. Sections not listed stay exactly as they are. Empty otherwise.'
+        "The complete new body of every affected section, without its heading. Sections not listed stay exactly as they are."
       ),
   });
 
@@ -94,7 +69,6 @@ export async function refineOutline(
       "Role",
       `You are an expert medical educator revising a clinical case outline for a training simulator. The outline is the single source of truth for the case; downstream authors write each field from its section only.`
     ),
-    section("Levels", input.levels.map((l) => `- ${LEVELS[l]}`).join("\n")),
     section(
       "Rules",
       `- Change only what the request needs. A section you do not list stays byte-identical.
@@ -122,10 +96,6 @@ export async function refineOutline(
     ),
     section("Outline", joinOutline(input.plan)),
     section("Target", input.target),
-    section(
-      "Target's current parts",
-      input.alts?.map((alt, i) => `${i}. ${alt}`).join("\n")
-    ),
     section("Request", input.request)
   );
 
@@ -153,20 +123,5 @@ export async function refineOutline(
   );
 
   const indexOf = new Map(headings.map((h) => [h.heading, h.index]));
-  const outline = result.level === "outline";
-  return {
-    level: result.level,
-    why: result.why,
-    affected: outline
-      ? result.affected.map((a) => ({
-          index: indexOf.get(a.heading)!,
-          why: a.why,
-        }))
-      : [],
-    sections: new Map(
-      outline
-        ? result.sections.map((s) => [indexOf.get(s.heading)!, s.text])
-        : []
-    ),
-  };
+  return new Map(result.sections.map((s) => [indexOf.get(s.heading)!, s.text]));
 }

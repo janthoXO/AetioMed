@@ -6,6 +6,7 @@ export {
   type FirstCallRequest,
   type ContinuationRequest,
   type Regenerate,
+  type CurrentCase,
   CasePathSchema,
 } from "./CaseGenerationRequest.js";
 

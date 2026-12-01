@@ -14,22 +14,31 @@ body:json {
   // Change an existing case or plan (#272). `context` from the last
   // response. Fresh jobId per call. Each entry: `path` (array, never a
   // string), optional `instruction` (refine; absent = reroll, same inputs
-  // again), `alts` = the target unit's current parts' alt (unit and part
-  // depth). Paths: ["outline"], ["outline", <heading segment index>],
+  // again). `current`: the case as it is now, text only, parts as
+  // { type: MIME, alt }; required for a refine and for any unit or part path.
+  // Paths: ["outline"], ["outline", <heading segment index>],
   // ["patient"|"chiefComplaint"|"anamnesis"|"procedures"],
   // ["chiefComplaint", i], ["anamnesis", category(, i)],
   // ["procedures", code(, i)].
-  // Reroll answers `done` with `pieces`. A refine reaching the outline
-  // answers `planned`: a revised plan in plan review, else a `proposal`;
-  // apply it with `{ "context": …, "accept": ["procedures"] }`.
+  // Case paths answer `done` with `pieces` (a unit may carry
+  // `changedParts`). Outline paths answer `planned` with a revised plan.
   {
     "language": "de",
     "context": "{{context}}",
+    "current": {
+      "anamnesis": [
+        {
+          "category": "Allergien",
+          "parts": [
+            { "type": "text/plain", "alt": "Ich habe keine bekannten Allergien." }
+          ]
+        }
+      ]
+    },
     "regenerate": [
       {
         "path": ["anamnesis", "Allergien"],
-        "instruction": "Penicillinallergie ergänzen",
-        "alts": ["Ich habe keine bekannten Allergien."]
+        "instruction": "Penicillinallergie ergänzen"
       }
     ]
   }

@@ -65,7 +65,6 @@ export async function renderPlan(
             // Absent only for an empty-input provider (composition.ts).
             input: slot.request.input ?? {},
             alt: slot.request.alt,
-            ...(slot.request.hint && { hint: slot.request.hint }),
           })),
           ctx ?? {}
         );
@@ -74,11 +73,6 @@ export async function renderPlan(
             type: provider.mime,
             value: buffers[i]!,
             alt: slot.request.alt,
-            source: {
-              provider: providerId,
-              input: slot.request.input,
-              unit: slot.unitKey,
-            },
           };
         });
       } catch (error) {

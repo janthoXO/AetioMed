@@ -49,37 +49,41 @@ const sections = {
   procedures: "",
 };
 
-describe("replanUnit with a revision", () => {
-  const current = [
-    { provider: "image", input: { codes: ["N"] }, alt: "Normal ECG." },
-    { provider: "text", input: {}, alt: "No allergies." },
-  ];
-
-  it("renders only the parts that differ from the current ones", async () => {
-    const { rerolls, render } = rerollsPlanning([
-      { provider: "image", input: { codes: ["N"] }, alt: "Normal ECG." },
-      { provider: "text", input: {}, alt: "Penicillin allergy." },
-    ]);
-    const result = await rerolls.replanUnit("anamnesis", "Allergies", {
-      diagnosis: { name: "x" },
-      outlineSections: sections,
-      revision: { instruction: "add penicillin", current, focus: 1 },
-    });
-    expect(result.changed).toEqual([1]);
-    expect(result.parts.map((p) => p.alt)).toEqual(["Penicillin allergy."]);
-    expect(render).toHaveBeenCalledTimes(1);
+describe("rerolls", () => {
+  it("mimeOf: the registered provider's MIME, undefined otherwise", () => {
+    const { rerolls } = rerollsPlanning([]);
+    expect(rerolls.mimeOf("anamnesis", "image")).toBe("image/svg+xml");
+    expect(rerolls.mimeOf("anamnesis", "nope")).toBeUndefined();
   });
 
-  it("a changed part count re-renders the whole unit, no `changed`", async () => {
-    const { rerolls } = rerollsPlanning([
-      { provider: "text", input: {}, alt: "Only text now." },
+  it("planUnit returns the unit's planned requests and renders nothing", async () => {
+    const requests = [
+      { provider: "text", input: {}, alt: "Penicillin allergy." },
+      { provider: "image", input: { codes: ["N"] }, alt: "Normal ECG." },
+    ];
+    const { rerolls, render } = rerollsPlanning(requests);
+    const planned = await rerolls.planUnit(
+      { field: "anamnesis", category: "Allergies" },
+      {
+        diagnosis: { name: "x" },
+        outlineSections: sections,
+        revision: "## Revision request\nadd penicillin",
+      }
+    );
+    expect(planned).toEqual(requests);
+    expect(render).not.toHaveBeenCalled();
+  });
+
+  it("render renders exactly the requests given, in order", async () => {
+    const { rerolls, render } = rerollsPlanning([]);
+    const parts = await rerolls.render("anamnesis", [
+      { provider: "text", input: {}, alt: "b" },
+      { provider: "image", input: {}, alt: "a" },
     ]);
-    const result = await rerolls.replanUnit("anamnesis", "Allergies", {
-      diagnosis: { name: "x" },
-      outlineSections: sections,
-      revision: { instruction: "text only", current },
-    });
-    expect(result.changed).toBeUndefined();
-    expect(result.parts).toHaveLength(1);
+    expect(parts.map((p) => [p.type, p.alt])).toEqual([
+      ["text/plain", "b"],
+      ["image/svg+xml", "a"],
+    ]);
+    expect(render).toHaveBeenCalledTimes(2);
   });
 });

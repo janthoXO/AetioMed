@@ -8,21 +8,15 @@ import type { Language } from "@/core/graph/shared/domain/Language.js";
 import { RunModeSchema } from "@/core/graph/shared/domain/RunMode.js";
 import type {
   CaseGenerationRequest,
+  ContinuationRequest,
   FirstCallRequest,
   Regenerate,
 } from "@/api/index.js";
 import {
   InvalidPathError,
-  isRefine,
-  refineRequest,
-  reroll,
-  refineBelow,
-  combine,
+  regenerateEntry,
   type CasePiece,
-  ProposalSchema,
-  type Proposal,
 } from "./regenerate.js";
-import type { GenerationFlag } from "@/core/graph/shared/domain/GenerationFlags.js";
 import { getRequestContext, runWithContext } from "./graph/utils/context.js";
 import { AppError, OutlineNotAcceptedError } from "./graph/errors/AppError.js";
 import {
@@ -31,24 +25,16 @@ import {
   withHeading,
   restoreSkeletonHeadings,
   sectionHeadings,
-  fieldOfSection,
   OutlineSegmentsSchema,
   type OutlineSegments,
 } from "@/core/graph/shared/outline/segments.js";
-import {
-  applySections,
-  type PlanFacts,
-  type Refinement,
-} from "./graph/refine.js";
+import type { PlanFacts } from "./graph/refine.js";
 import { localizeHeadings } from "./graph/03-outline-translation/headings.js";
 import type { IcdPort } from "./diagnosis/icd.js";
 import { resolveDiagnosis } from "./diagnosis/resolve.js";
 import {
   decodeContext,
   encodeContext,
-  caseUnits,
-  partSources,
-  withSources,
   type GenerationContext,
 } from "./generationContext.js";
 
@@ -91,36 +77,14 @@ const PlanBodySchema = z.object({
     ),
 });
 
-/** Outline-level refine of an existing case (#272): nothing rendered yet. */
-const ProposalBodySchema = z.object({
-  jobId: z.string(),
-  status: z.literal("planned"),
-  language: z.string(),
-  proposal: ProposalSchema,
-  context: z
-    .string()
-    .describe(
-      "Opaque generation context; send it back with `accept` to apply the proposal."
-    ),
-});
-
-/** `event: plan` / `cases.plan.<jobId>`: a plan, or a case's proposal. */
-export const PlanPayloadSchema = z.union([PlanBodySchema, ProposalBodySchema]);
+/** `event: plan` / `cases.plan.<jobId>`. */
+export const PlanPayloadSchema = PlanBodySchema;
 
 export type PlanPayload = z.infer<typeof PlanPayloadSchema>;
 
 /** Wire payload of a `planned` result: SSE `event: plan`, NATS `cases.plan.<jobId>`. */
 export function planPayloadOf(result: CaseGenerationResult): PlanPayload {
   const { jobId, language, context } = result;
-  if (result.proposal) {
-    return {
-      jobId,
-      status: "planned",
-      language: language!,
-      proposal: result.proposal,
-      context: context!,
-    };
-  }
   return {
     jobId,
     status: "planned",
@@ -141,8 +105,6 @@ export type CaseGenerationResult = {
   pieces?: CasePiece[];
   /** Plan review: heading indices of the sections a refine changed. */
   changed?: number[];
-  /** Outline-level refine of a case: what `accept` would regenerate. */
-  proposal?: Proposal;
   plan?: OutlineSegments;
   /**
    * Language generation ran in (echoes `req.language`, default `en`).
@@ -386,18 +348,17 @@ export function createCaseGenerationService(
         if ("status" in first) return first;
         const { context } = first;
 
-        if (continuation?.regenerate) {
-          return regenerate(context, continuation.regenerate);
-        }
-        if (continuation?.accept) return accept(context, continuation.accept);
-
         const plan = continuation?.plan
           ? await workingPlanOf(continuation.plan, context)
           : context.plan;
+        if (continuation?.regenerate) {
+          return regenerate(continuation, { ...context, plan });
+        }
+
         const generatedCase = await graph.renderCase({
           diagnosis: context.diagnosis,
           generationFlags: context.generationFlags,
-          difficulty: req.difficulty ?? context.difficulty,
+          difficulty: req.difficulty,
           // Each case node reads only its own sections (#215).
           outlineSections: outlineSections(plan),
         });
@@ -406,13 +367,7 @@ export function createCaseGenerationService(
           status: "done",
           case: generatedCase,
           language,
-          context: encodeContext({
-            ...context,
-            localized: undefined,
-            plan,
-            fields: context.generationFlags,
-            ...partSources(caseUnits(generatedCase)),
-          }),
+          context: encodeContext({ ...context, localized: undefined, plan }),
         };
       },
       jobId,
@@ -447,16 +402,12 @@ export function createCaseGenerationService(
       const context: GenerationContext = {
         v: 1,
         diagnosis: planned.diagnosis,
-        ...(req.difficulty && { difficulty: req.difficulty }),
         generationFlags: req.generationFlags,
         ...(req.userInstructions && { userInstructions: req.userInstructions }),
-        fields: [],
         plan: planned.outlineSegments,
         // Plan-mode outline is written in the request language without the sandwich.
         planLanguage: req.mode === "plan" && !sandwich ? language : "en",
         recipe: planned.recipe,
-        parts: {},
-        units: {},
       };
 
       // Shown even if judge never accepted; reviewer judges.
@@ -497,23 +448,51 @@ export function createCaseGenerationService(
     }
 
     /**
-     * Regenerate entries (#272). Whole-outline reroll: plan again from the
-     * first call's inputs (new recipe roll), back to plan review. Otherwise
-     * the refiner picks each refine's level first: any at outline level
-     * makes the call one outline change (`outlineChange`), nothing rendered.
-     * Else every entry runs concurrently into pieces: rerolls, and refines
-     * at plan or render level.
+     * Regenerate entries (#272). Outline paths are plan review: a whole-outline
+     * reroll plans again from the first call's inputs (new recipe roll);
+     * section entries (comments, or "an alternative") rewrite those sections,
+     * judged once, back to plan review with `changed`. Case paths run
+     * concurrently into pieces against `current`; the context comes back
+     * unchanged.
      */
     async function regenerate(
-      context: GenerationContext,
-      entries: Regenerate[]
+      continuation: ContinuationRequest,
+      context: GenerationContext
     ): Promise<CaseGenerationResult> {
-      const difficulty = req.difficulty ?? context.difficulty;
-      if (entries.some((e) => !isRefine(e) && e.path[0] === "outline")) {
+      const entries = continuation.regenerate!;
+      const difficulty = req.difficulty;
+      const outline = entries.filter((e) => e.path[0] === "outline");
+      if (outline.length > 0 && outline.length < entries.length)
+        throw new InvalidPathError(
+          ["outline"],
+          "outline entries cannot be mixed with case entries"
+        );
+      if (outline.length === 0) {
+        const pieces = await Promise.all(
+          entries.map((entry) =>
+            regenerateEntry(
+              graph,
+              context,
+              entry,
+              continuation.current,
+              difficulty
+            )
+          )
+        );
+        return {
+          jobId,
+          status: "done",
+          pieces: pieces.flat(),
+          language,
+          context: continuation.context,
+        };
+      }
+
+      if (outline.some((e) => e.path.length === 1)) {
         if (entries.length > 1)
           throw new InvalidPathError(
             ["outline"],
-            "an outline entry must be the only one"
+            "a whole-outline entry must be the only one"
           );
         const planned = await graph.planCase({
           diagnosis: context.diagnosis,
@@ -531,214 +510,48 @@ export function createCaseGenerationService(
         });
       }
 
-      const facts = {
+      const facts: PlanFacts = {
         plan: context.plan,
         planLanguage: context.planLanguage,
         diagnosis: context.diagnosis,
         difficulty: difficulty ?? "medium",
         recipe: context.recipe,
       };
-      const refinements = new Map(
-        await Promise.all(
-          entries
-            .filter(isRefine)
-            .map(
-              async (entry) =>
-                [
-                  entry,
-                  await graph.refiner.refine(
-                    facts,
-                    refineRequest(context, entry, graph.rerolls.isText)
-                  ),
-                ] as const
-            )
+      const sections = await Promise.all(
+        outline.map((entry) =>
+          graph.refiner.refine(facts, sectionRequest(context, entry))
         )
       );
-      const outline = [...refinements.values()].filter(
-        (r) => r.level === "outline"
-      );
-      if (outline.length > 0) return outlineChange(context, facts, outline);
-
-      const done = combine(
-        context,
-        await Promise.all(
-          entries.map((entry) => {
-            const level = refinements.get(entry)?.level;
-            return level === "plan" || level === "render"
-              ? refineBelow(graph, context, entry, level)
-              : reroll(graph, context, entry, difficulty);
-          })
-        )
-      );
-      return {
-        jobId,
-        status: "done",
-        pieces: done.pieces,
-        language,
-        context: encodeContext({ ...done.context, localized: undefined }),
-      };
-    }
-
-    /**
-     * Outline-level refine: settled (judged) sections. Plan review gets the
-     * revised plan with `changed`; a case gets a proposal.
-     */
-    async function outlineChange(
-      context: GenerationContext,
-      facts: PlanFacts,
-      outline: Refinement[]
-    ): Promise<CaseGenerationResult> {
       const settled = await graph.refiner.settle(
         facts,
-        new Map(outline.flatMap((r) => [...r.sections]))
+        new Map(sections.flatMap((m) => [...m]))
       );
-      const changed = [...settled.sections.keys()].sort((a, b) => a - b);
-      if (context.fields.length === 0) {
-        return planStop(
-          { ...context, plan: settled.plan },
-          { previous: context, changed }
-        );
-      }
-      const proposal = await proposalOf(
-        context,
-        settled.sections,
-        outline.flatMap((r) => r.affected),
-        outline.map((r) => r.why).join(" ")
-      );
-      return {
-        jobId,
-        status: "planned",
-        proposal,
-        language,
-        context: encodeContext({
-          ...context,
-          localized: undefined,
-          proposal: {
-            sections: Object.fromEntries(
-              [...settled.sections].map(([i, body]) => [String(i), body])
-            ),
-          },
-        }),
-      };
-    }
-
-    /**
-     * Apply a pending proposal: new sections for the accepted fields and
-     * the background, old ones for the rest; the accepted fields are
-     * regenerated from the composed plan.
-     */
-    async function accept(
-      context: GenerationContext,
-      fields: GenerationFlag[]
-    ): Promise<CaseGenerationResult> {
-      if (!context.proposal)
-        throw new AppError("No pending proposal to accept", "NO_PROPOSAL", 400);
-      const heading = new Map(
-        sectionHeadings(context.plan).map((h) => [h.index, h.heading])
-      );
-      const taken = new Map(
-        Object.entries(context.proposal.sections)
-          .map(([i, body]) => [Number(i), body] as const)
-          .filter(([i]) => {
-            const field = fieldOfSection(heading.get(i) ?? "");
-            return (
-              !field ||
-              !context.fields.includes(field) ||
-              fields.includes(field)
-            );
-          })
-      );
-      const plan = applySections(context.plan, taken);
-      const c = await graph.renderCase({
-        diagnosis: context.diagnosis,
-        generationFlags: fields,
-        difficulty: req.difficulty ?? context.difficulty,
-        outlineSections: outlineSections(plan),
-      });
-      const pieces: CasePiece[] = fields.flatMap((field) =>
-        c[field] === undefined
-          ? []
-          : [{ path: [field], how: "refined" as const, value: c[field] }]
-      );
-      const next = fields.reduce<GenerationContext>(
-        (ctx, field) =>
-          withSources(ctx, [field], caseUnits({ [field]: c[field] })),
+      return planStop(
+        { ...context, plan: settled.plan },
         {
-          ...context,
-          plan,
-          proposal: undefined,
-          localized: undefined,
-          fields: [...new Set([...context.fields, ...fields])],
+          previous: context,
+          changed: [...settled.sections.keys()].sort((a, b) => a - b),
         }
       );
-      return {
-        jobId,
-        status: "done",
-        pieces,
-        language,
-        context: encodeContext(next),
-      };
     }
+  }
 
-    /** Changed sections mapped to case fields; the rest is background. */
-    async function proposalOf(
-      context: GenerationContext,
-      sections: Map<number, string>,
-      affected: { index: number; why: string }[],
-      fallback: string
-    ): Promise<Proposal> {
-      const heading = new Map(
-        sectionHeadings(context.plan).map((h) => [h.index, h.heading])
+  /** A plan-review comment on one section; without instruction, "an alternative". */
+  function sectionRequest(context: GenerationContext, entry: Regenerate) {
+    const heading = sectionHeadings(context.plan).find(
+      (h) => h.index === entry.path[1]
+    )?.heading;
+    if (!heading)
+      throw new InvalidPathError(
+        entry.path as (string | number)[],
+        "no such section"
       );
-      const shown =
-        language === "en"
-          ? new Map<number, string>()
-          : await localizeHeadings(
-              graph.runtime,
-              context.plan,
-              language,
-              getRequestContext()
-            );
-      const whys = await outLanguage(
-        Object.fromEntries(
-          [...sections.keys()].map((i) => [
-            String(i),
-            affected.find((a) => a.index === i)?.why ?? fallback,
-          ])
-        )
-      );
-      const changed = new Map<GenerationFlag, string[]>();
-      const background: Proposal["background"] = [];
-      for (const i of sections.keys()) {
-        const field = fieldOfSection(heading.get(i)!);
-        const why = whys[String(i)]!;
-        if (field && context.fields.includes(field)) {
-          changed.set(field, [...(changed.get(field) ?? []), why]);
-        } else {
-          background.push({
-            section: i,
-            heading: (shown.get(i) ?? heading.get(i)!).replace(/^#+\s*/, ""),
-            summary: why,
-          });
-        }
-      }
-      return {
-        changed: [...changed].map(([field, why]) => ({
-          field,
-          why: [...new Set(why)].join(" "),
-        })),
-        background,
-      };
-    }
-
-    /** Refiner text is in the plan's language; the client reads the request's. */
-    async function outLanguage(
-      values: Record<string, string>
-    ): Promise<Record<string, string>> {
-      if (!sandwich || language === "en" || !graph.translateOutline)
-        return values;
-      return { ...values, ...(await graph.translateOutline(values, "out")) };
-    }
+    return {
+      target: `the section "${heading}"`,
+      instruction:
+        entry.instruction ??
+        "Write an alternative version of the target section with different concrete details; keep every other section consistent with it.",
+    };
   }
 
   function errorResult(jobId: string, error: unknown): CaseGenerationResult {

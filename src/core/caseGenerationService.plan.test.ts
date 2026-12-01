@@ -278,7 +278,6 @@ describe("generation context (#272)", () => {
       v: 1,
       diagnosis: { name: "Influenza" },
       generationFlags: ["patient"],
-      fields: [],
       plan: OUTLINE,
     });
     expect(context.localized!["2"]).toBe(planned.plan![2]!.text);
@@ -304,18 +303,15 @@ describe("generation context (#272)", () => {
     expect(fake.renderCalls[0]!.outlineSections).toEqual(
       outlineSections(OUTLINE)
     );
-    const done = decodeContext(result.context!);
-    expect(done.fields).toEqual(["patient"]);
-    expect(done.localized).toBeUndefined();
+    expect(decodeContext(result.context!).localized).toBeUndefined();
   });
 
-  it("normal mode: done carries a context with the English plan and the generated fields", async () => {
+  it("normal mode: done carries a context with the English plan", async () => {
     const fake = fakeGraph();
     const { service } = build(fake);
     const result = await service.generate(request({ mode: "normal" }));
     expect(decodeContext(result.context!)).toMatchObject({
       plan: OUTLINE,
-      fields: ["patient"],
     });
   });
 });

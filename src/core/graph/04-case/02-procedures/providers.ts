@@ -1,9 +1,6 @@
 import { requestLanguage } from "@/core/graph/shared/prompt/prompt.js";
 import z from "zod";
-import {
-  encodeText,
-  renderContent,
-} from "@/core/graph/shared/domain/ContentPart.js";
+import { encodeText } from "@/core/graph/shared/domain/ContentPart.js";
 import {
   defineModalityProvider,
   type ModalityProvider,
@@ -33,7 +30,7 @@ export function createProcedureResultProviders(
         const texts = await renderProcedureResultTexts(
           runtime,
           requestLanguage(),
-          batch.map(renderContent),
+          batch.map((item) => item.alt),
           context
         );
         return texts.map(encodeText);

@@ -139,9 +139,9 @@ _is_ generated wins over its section (`altOf`).
 **The generator is stateless between calls (#159).** A call carries everything it needs — the
 request, and on a continuation the **generation context** (#272) — and nothing survives it: no
 job record, no checkpoint, no stored API key. The context (`core/generationContext.ts`) is every
-generator internal a later call needs (resolved diagnosis, difficulty, requested flags, generated
-`fields`, the working-language plan, and in plan mode the `localized` plan the reviewer was
-shown), handed out as an opaque string on every `done`/`planned` result — versioned JSON → gzip →
+generator internal a later call needs and nothing about the case as it is now
+(resolved diagnosis, requested flags, user instructions, the working-language plan, its recipe,
+and in plan mode the `localized` plan the reviewer was shown), handed out as an opaque string on every `done`/`planned` result — versioned JSON → gzip →
 base64, decoded by a Zod schema (`decodeContext`, never cast; garbage is `INVALID_CONTEXT`, 400).
 Clients store it with the case and send it back unread. A first call (no `context`) resolves the
 diagnosis and runs the plan graph, then stops in plan mode (`status: "planned"`, the outline
@@ -159,42 +159,40 @@ request (see the NATS Layer section below), and a REST client just resends. Ever
 `llmConfig` (API key included) lives only on that call's `AsyncLocalStorage`-bound context —
 nothing is ever written to disk for it to survive with.
 
-**Regenerate (#272).** A continuation with `regenerate: [{ path, instruction?, alts? }]` changes
-an existing case or plan instead of generating it whole. `path` is an array, built never parsed
-(`CasePathSchema`): `["outline"]`, a field, a unit (`["anamnesis", category as in the case]`,
-`["procedures", order]`) or a part (`[..., i]`; chief complaint is one unit, so
-`["chiefComplaint", i]` is a part). Without `instruction` it is a **reroll** — the target's own
-step again from unchanged inputs (`core/regenerate.ts`): a field runs `renderCase` narrowed to it,
-a unit re-plans only that unit (`graph/reroll.ts`'s `replanUnit`: the field's planner with one
-unit key, then `renderPlan`, `alt` translated out under the sandwich), a part renders again from
-the provider + input `renderPlan` recorded (`ContentPart.source`, kept in the context's
-`parts`/`units`, never on the wire) with the client's current `alt`. Entries run concurrently
-under one job slot and answer `done` with `pieces` (new value per path) instead of the case;
-`["outline"]` re-plans from the first call's inputs (new recipe roll) and answers `planned`.
-With `instruction` it is a **refine** (an `["outline", i]` reroll is a refine asking for "an
-alternative"): one structured judge-role call (`02-outline/refine.gateway.ts`) picks the lowest
-level the request reaches — `outline` (case facts), `plan` (one unit's facts or split), `render`
-(wording) — and at outline level lists the affected sections, then the new bodies of exactly
-those. Sections are named to the model by heading line (`## Patient`, `### Allergies`, an enum
-built from the plan) and mapped back to the client's key, the heading segment's index, in code
-(`sectionHeadings`): an index is arbitrary to a model. `graph/refine.ts`'s `settle` applies the
-sections and runs the outline judge as a safety net (one section-replacement revision when it
-rejects), against the `recipe` kept in the context. Any outline-level entry makes the whole call
-one outline change, nothing rendered: in plan review (`context.fields` empty) the revised plan
-comes back `planned` with `changed` indices, only changed segments translated out; on a case it
-comes back as a `proposal` — sections mapped to fields (`fieldOfSection`): a generated field is
-`changed`, General or a field the case lacks is `background` — with the new sections in
-`context.proposal`. `accept: [fields]` composes the plan (new sections for accepted fields and
-background, old for the rest) and regenerates the accepted fields as pieces. The plan graph's
-judge-driven revision (`outline_regenerate`) uses the same section replacement now, so a
-revision never re-emits `<fixed>` headings; only the first generation is free text.
-Below the outline, entries run like rerolls, concurrently into pieces. `plan` level re-plans the
-target unit (every unit of a field path) with the request, the unit's current parts (`alts` +
-recorded sources) and the focused part (`revisionSection` appended to the field's planner); when
-the part count holds, only parts that differ are rendered and returned with `changedParts`
-(`value[k]` replaces part `changedParts[k]`), else the whole unit. `render` level (offered only
-for a text-MIME part) renders that part again with the request as a wording `hint`
-(`renderContent`), `alt` unchanged; `patient` has neither level (no parts).
+**Regenerate (#272).** A continuation with `regenerate: [{ path, instruction? }]` changes an
+existing case or plan instead of generating it whole. `path` is an array, built never parsed
+(`CasePathSchema`): `["outline"]`, `["outline", i]` (a section by its heading segment's index),
+a field, a unit (`["anamnesis", category as in the case]`, `["procedures", code]`, `order`
+without a code) or a part (`[..., i]`; chief complaint is one unit, so `["chiefComplaint", i]`
+is a part). The context stays **static**: what the case is now — manual edits, accepted
+regenerations — comes in as `current` (patient, and every unit's parts as `{ type, alt }`, in
+the request language), which wins over the plan's sections wherever present (`sectionsOf`,
+`core/regenerate.ts`); the client sends exactly the fields it locks. The context comes back
+unchanged. Outline paths are plan review only: `["outline"]` re-plans from the first call's
+inputs (new recipe roll); `["outline", i]` (an instruction, or "an alternative") goes to the
+outline refiner (`02-outline/refine.gateway.ts`), which names sections by heading line
+(`## Patient`, an enum built from the plan) mapped back to the index in code
+(`sectionHeadings`), then `graph/refine.ts`'s `settle` applies them and runs the outline judge
+(one section-replacement revision on reject); the plan comes back `planned` with `changed`.
+Outline and case paths never mix. Case paths run concurrently under one job slot into `pieces`
+(`{ path, value, changedParts? }`), each through one path (`regenerateEntry`):
+- a field without instruction is "regenerate from plan": `renderCase` narrowed to it, its own
+  section from the plan, every other field from `current`;
+- a patient refine re-runs `generatePatient` with the current patient and the request;
+- everything else goes through the unit's planner (`graph/reroll.ts`'s `planUnit`) with the
+  unit's current parts, the request (a reroll asks for "an alternative") and the focused part
+  (`revisionSection`); a field refine does that for every unit in `current`. The English unit
+  key comes from `current` and the catalogues (category via `fromEnglish`, procedure by
+  `code`; freeform: the unit's own name).
+
+Code, not the prompt, holds the result to the path: at unit depth only planned parts that differ
+from the current ones (`alt` or MIME) are rendered and returned with `changedParts` (`value[k]`
+replaces part `changedParts[k]`; a changed count renders the whole unit; nothing changed is
+`UNCHANGED`, 422); at part depth the plan must keep the part count and the focused part's MIME
+(retried once with the reason, then the call fails), and only that one part is rendered and
+returned. The plan graph's judge-driven revision (`outline_regenerate`) uses the same section
+replacement, so a revision never re-emits `<fixed>` headings; only the first generation is free
+text.
 
 **`src/core/jobEvents/`** (#139) is the core-owned per-job event channel:
 `createJobEventChannel()` builds one instance, constructed once in `app.ts` and handed to

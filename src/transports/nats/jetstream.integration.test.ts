@@ -1184,15 +1184,18 @@ describe.skipIf(!NATS_TEST_URL)("plan mode over NATS", () => {
         expect(plan).toMatchObject({ jobId: "job-plan-1", mode: "plan" });
         expect((plan as { plan: unknown[] }).plan).toHaveLength(11);
 
-        // Second request carrying the plan reuses the jobId and produces the case.
+        // Continuation: the plan's context (+ the plan), same jobId, produces the case.
+        const { context, plan: segments } = plan as {
+          context: string;
+          plan: unknown;
+        };
         await js.publish(
           "cases.request.generate",
           JSON.stringify({
             jobId: "job-plan-1",
-            diagnosis: "Influenza",
-            mode: "plan",
             language: "en",
-            plan: (plan as { plan: unknown }).plan,
+            context,
+            plan: segments,
           })
         );
 

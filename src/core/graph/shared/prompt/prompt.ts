@@ -263,25 +263,27 @@ function truncate(text: string, maxLength: number): string {
 }
 
 /**
- * Planner prompt section for a unit refine (#272): the unit's current parts,
- * the part the author points at, and the request. Unchanged parts must come
- * back identical so the caller renders only what changed.
+ * Regenerate (#272) appended to a unit planner's prompt: the unit's current
+ * parts (MIME + `alt`, as the case holds them now), the author's request,
+ * and the part pointed at. A part path keeps the part count; code holds the
+ * rest (`core/regenerate.ts`): only the focused part is rendered.
  */
 export function revisionSection(revision: {
   instruction: string;
-  current: { provider: string; input: unknown; alt: string }[];
+  current: { type: string; alt: string }[];
   focus?: number | undefined;
+  /** Why the previous attempt was rejected. */
+  rejected?: string | undefined;
 }): string | undefined {
   const parts = revision.current
-    .map(
-      (p, i) =>
-        `${i}. provider "${p.provider}", input ${JSON.stringify(p.input ?? {})}\n   alt: ${p.alt}`
-    )
+    .map((p, i) => `${i}. ${p.type}\n   alt: ${p.alt}`)
     .join("\n");
+  const focus =
+    revision.focus === undefined
+      ? `Re-plan this unit to fulfil the request, staying consistent with the outline sections above. A part that needs no change must come back exactly as it is: same position, same kind of part, and its alt copied word for word even if written in another language. Change a part only where its facts or its split must change; a text part stating a fact you change must change with it.`
+      : `The request is about part ${revision.focus} only. Plan exactly ${revision.current.length} parts: part ${revision.focus} re-planned to fulfil the request, as the same kind of part (same MIME), staying consistent with the outline sections above; every other part exactly as it is, its alt copied word for word.`;
   return section(
     "Revision request",
-    `${parts ? `This unit currently has these parts:\n${parts}\n\n` : ""}The case author asks${revision.focus !== undefined ? ` (about part ${revision.focus})` : ""}: ${revision.instruction}
-
-Re-plan this unit to fulfil the request, staying consistent with the outline sections above. A part that needs no change must come back exactly as it is: same position, same provider, same input, and its alt copied word for word even if written in another language. Change a part only where its facts or its split must change; a text part stating a fact you change must change with it.`
+    `This unit currently has these parts:\n${parts}\n\nThe case author asks: ${revision.instruction}\n\n${focus}${revision.rejected ? `\n\nYour previous attempt was rejected: ${revision.rejected}` : ""}`
   );
 }

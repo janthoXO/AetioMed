@@ -1,6 +1,6 @@
 {
   "title": "CaseGenerationResponse",
-  "description": "Case or error: POST /api/cases 200 / SSE `event: result`; NATS cases.result.<jobId>.",
+  "description": "Case or error: a generation route's 200 / SSE `event: result`; NATS cases.result.<jobId>.",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "anyOf": [
     {

@@ -9,8 +9,10 @@ import {
   ErrorResponseSchema,
   HealthSchema,
   JobStatusReplySchema,
-  makeCaseGenerationRequestSchema,
+  makeCaseGenerationRequestSchemas,
+  ACTIONS,
 } from "@/api/index.js";
+import { REQUEST_DTO, buildAsyncApi, buildOpenApi } from "./contractDocs.js";
 import { PlanPayloadSchema } from "@/core/caseGenerationService.js";
 import {
   JobAcceptedEventSchema,
@@ -32,15 +34,21 @@ const config = ConfigSchema.parse({
 });
 
 // name -> [schema, where it travels]
+// One request DTO per action; `icd` only picks a refine's message/path, which JSON Schema does not carry.
+const requestSchemas = makeCaseGenerationRequestSchemas(config, { icd: false });
 const contracts: Record<string, [z.ZodType, string]> = {
-  CaseGenerationRequest: [
-    // `icd` only picks a refine's message/path, which JSON Schema does not carry.
-    makeCaseGenerationRequestSchema(config, { icd: false }),
-    "Body of POST /api/cases; NATS cases.request.generate (jobId required there).",
-  ],
+  ...Object.fromEntries(
+    ACTIONS.map((a) => [
+      REQUEST_DTO[a],
+      [
+        requestSchemas[a],
+        `Body of the \`${a}\` action: see openapi.json for its REST route, asyncapi.json for its NATS subject (jobId required there).`,
+      ] as [z.ZodType, string],
+    ])
+  ),
   CaseGenerationResponse: [
     CaseGenerationResponseSchema,
-    "Case or error: POST /api/cases 200 / SSE `event: result`; NATS cases.result.<jobId>.",
+    "Case or error: a generation route's 200 / SSE `event: result`; NATS cases.result.<jobId>.",
   ],
   ErrorResponse: [
     ErrorResponseSchema,
@@ -48,11 +56,11 @@ const contracts: Record<string, [z.ZodType, string]> = {
   ],
   PlanPayload: [
     PlanPayloadSchema,
-    "Plan-mode POST /api/cases 200; SSE `event: plan`; NATS cases.plan.<jobId>.",
+    "Plan-mode a generation route's 200; SSE `event: plan`; NATS cases.plan.<jobId>.",
   ],
   JobAcceptedEvent: [
     JobAcceptedEventSchema,
-    "SSE `event: accepted` on POST /api/cases; NATS cases.progress.<jobId>.accepted.",
+    "SSE `event: accepted` on a generation route; NATS cases.progress.<jobId>.accepted.",
   ],
   LabelEvent: [
     LabelEventSchema,
@@ -82,7 +90,7 @@ rmSync("contracts", { recursive: true, force: true });
 mkdirSync("contracts");
 for (const [name, [schema, description]] of Object.entries(contracts)) {
   // Request: "input" — what a client sends, defaulted fields optional. Rest: what the server sends.
-  const io = name === "CaseGenerationRequest" ? "input" : "output";
+  const io = name.endsWith("Request") ? "input" : "output";
   writeFileSync(
     `contracts/${name}.schema.json`,
     JSON.stringify(
@@ -91,4 +99,11 @@ for (const [name, [schema, description]] of Object.entries(contracts)) {
       2
     ) + "\n"
   );
+}
+
+for (const [file, doc] of [
+  ["openapi.json", buildOpenApi()],
+  ["asyncapi.json", buildAsyncApi()],
+] as const) {
+  writeFileSync(`contracts/${file}`, JSON.stringify(doc, null, 2) + "\n");
 }

@@ -4,8 +4,8 @@ meta {
   seq: 15
 }
 
-post {
-  url: {{base_url}}/api/cases
+patch {
+  url: {{base_url}}/api/cases/generation/plan
   body: json
   auth: inherit
 }
@@ -17,7 +17,6 @@ body:json {
   // those of the generate call. Answers `planned` with the revised plan and
   // `changed` (heading indices of the sections that changed).
   {
-    "action": "refinePlan",
     "diagnosis": "diabetes",
     "language": "de",
     "context": "{{context}}",

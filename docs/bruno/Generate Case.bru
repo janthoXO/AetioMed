@@ -5,16 +5,16 @@ meta {
 }
 
 post {
-  url: {{base_url}}/api/cases
+  url: {{base_url}}/api/cases/generation
   body: json
   auth: inherit
 }
 
 body:json {
-  // `action` picks the call: generate | acceptPlan | refinePlan | refineField.
+  // The route picks the call: POST /generation, POST /generation/plan (accept),
+  // PATCH /generation/plan (refine plan), PATCH /generation (refine field).
   // Every action carries `diagnosis` and/or `icd` (resolved on each call).
   {
-    "action": "generate",
     "diagnosis": "diabetes",
     "generationFlags": [
       "patient",

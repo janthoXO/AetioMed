@@ -1,5 +1,9 @@
 import type { Consumer, JsMsg } from "@nats-io/jetstream";
-import { makeCaseGenerationRequestSchema, JobIdSchema } from "@/api/index.js";
+import {
+  JobIdSchema,
+  makeCaseGenerationRequestSchemas,
+  parseCaseGenerationRequest,
+} from "@/api/index.js";
 import type { GraphAppContext } from "@/core/graph/appContext.js";
 import type { CaseGenerationService } from "@/core/caseGenerationService.js";
 import type { Release } from "@/core/concurrency.js";
@@ -9,8 +13,9 @@ import {
   publishStop,
 } from "./cases.publisher.js";
 import {
+  actionOfSubject,
   REQUEST_MAX_ATTEMPTS,
-  REQUEST_SUBJECT,
+  REQUEST_SUBJECTS,
   WORKING_INTERVAL_MS,
 } from "./subjects.js";
 
@@ -20,7 +25,7 @@ const DUPLICATE_CODES = new Set([
 ]);
 
 /**
- * Handle one `cases.request.generate` message. `slot` = pre-reserved
+ * Handle one `cases.request.<action>` message. `slot` = pre-reserved
  * generation slot, handed to service; also released here on paths never
  * reaching service (double release is no-op).
  *
@@ -47,7 +52,7 @@ export async function consumeCaseGenerateMessage(
     );
     if (!jobIdResult.success) {
       console.error(
-        `[NATS] Dropping ${REQUEST_SUBJECT} message without a valid jobId:`,
+        `[NATS] Dropping ${msg.subject} message without a valid jobId:`,
         jobIdResult.error.issues[0]?.message
       );
       msg.term();
@@ -70,23 +75,31 @@ export async function consumeCaseGenerateMessage(
       return;
     }
 
-    const request = makeCaseGenerationRequestSchema(
-      graph.config,
-      graph
-    ).safeParse(raw);
-    if (!request.success) {
+    const action = actionOfSubject(msg.subject);
+    const request = action
+      ? parseCaseGenerationRequest(
+          makeCaseGenerationRequestSchemas(graph.config, graph),
+          action,
+          raw
+        )
+      : undefined;
+    if (!request?.success) {
       await publishCaseResult(jobId, {
         error: {
           code: "INVALID_REQUEST_BODY",
-          message: "Invalid request body",
-          details: JSON.stringify(request.error.issues),
+          message: action
+            ? "Invalid request body"
+            : `Unknown request subject ${msg.subject}`,
+          ...(request && {
+            details: JSON.stringify(request.error.issues),
+          }),
         },
       });
       msg.ack();
       return;
     }
 
-    console.log(`[NATS] Generating case (jobId=${jobId})`);
+    console.log(`[NATS] ${action} (jobId=${jobId})`);
     const result = await service.generate(
       { ...request.data, jobId },
       {
@@ -139,7 +152,7 @@ export async function runRequestWorker(opts: {
   isClosed: () => boolean;
 }): Promise<void> {
   const { consumer, graph, service, isClosed } = opts;
-  console.log(`[NATS] Consuming ${REQUEST_SUBJECT}`);
+  console.log(`[NATS] Consuming ${REQUEST_SUBJECTS}`);
 
   while (!isClosed()) {
     const slot = await service.reserveSlot();

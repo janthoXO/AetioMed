@@ -5,7 +5,7 @@ meta {
 }
 
 post {
-  url: {{base_url}}/api/cases
+  url: {{base_url}}/api/cases/generation/plan
   body: json
   auth: inherit
 }
@@ -17,7 +17,6 @@ body:json {
   // (fixed segments and the segment count stay untouched). `context` is an
   // optional cache: without it every non-empty segment is translated back.
   {
-    "action": "acceptPlan",
     "jobId": "{{jobId}}",
     "diagnosis": "diabetes",
     "language": "de",

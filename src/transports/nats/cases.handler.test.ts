@@ -12,7 +12,9 @@ import {
   REQUEST_MAX_ATTEMPTS,
   resultSubject,
   planSubject,
+  requestSubject,
 } from "./subjects.js";
+import { ACTIONS } from "@/api/index.js";
 import type { GraphAppContext } from "@/core/graph/appContext.js";
 import type {
   CaseGenerationService,
@@ -27,9 +29,14 @@ vi.mock("./client.js", () => ({
 
 import { planAndRenderFrom } from "@/testing/graphFakes.js";
 
-function fakeMsg(payload: unknown, deliveryCount = 1): JsMsg {
+function fakeMsg(
+  payload: unknown,
+  deliveryCount = 1,
+  subject: string = requestSubject("generate")
+): JsMsg {
   return {
-    json: () => ({ action: "generate", ...(payload as object) }),
+    subject,
+    json: () => payload,
     ack: vi.fn(),
     nak: vi.fn(),
     term: vi.fn(),
@@ -177,6 +184,80 @@ describe("consumeCaseGenerateMessage", () => {
     expect(msg.ack).not.toHaveBeenCalled();
     expect(generate).not.toHaveBeenCalled();
     expect(publish).not.toHaveBeenCalled();
+  });
+
+  it("the subject names the action: each of the four reaches the service with it", async () => {
+    const bodies = {
+      generate: { diagnosis: "Influenza" },
+      acceptPlan: {
+        diagnosis: "Influenza",
+        plan: [
+          { fixed: false, text: "" },
+          { fixed: true, text: "## General" },
+          { fixed: false, text: "" },
+        ],
+      },
+      refinePlan: {
+        diagnosis: "Influenza",
+        section: 1,
+        plan: [
+          { fixed: false, text: "" },
+          { fixed: true, text: "## General" },
+          { fixed: false, text: "" },
+        ],
+      },
+      refineField: {
+        diagnosis: "Influenza",
+        regenerate: [{ path: ["chiefComplaint"] }],
+      },
+    } as const;
+    for (const action of ACTIONS) {
+      const generate = vi.fn(
+        async (): Promise<CaseGenerationResult> => ({
+          jobId: "job-a",
+          status: "done",
+          case: {},
+        })
+      );
+      const msg = fakeMsg(
+        { jobId: "job-a", ...bodies[action] },
+        1,
+        requestSubject(action)
+      );
+      await consumeCaseGenerateMessage(msg, fakeGraph(), fakeService(generate));
+      expect(generate.mock.calls[0]![0]).toMatchObject({ action });
+    }
+  });
+
+  it("an unknown request subject: INVALID_REQUEST_BODY to the job's result subject, service not called", async () => {
+    const generate = vi.fn();
+    const msg = fakeMsg(
+      { jobId: "job-unk", diagnosis: "Influenza" },
+      1,
+      "cases.request.bogus"
+    );
+
+    await consumeCaseGenerateMessage(msg, fakeGraph(), fakeService(generate));
+
+    expect(generate).not.toHaveBeenCalled();
+    const [subject, body] = publish.mock.calls[0]!;
+    expect(subject).toBe(resultSubject("job-unk"));
+    expect(JSON.parse(body as string)).toMatchObject({
+      error: { code: "INVALID_REQUEST_BODY" },
+    });
+    expect(msg.ack).toHaveBeenCalled();
+  });
+
+  it("a body valid for another action fails on this subject: refineField without regenerate", async () => {
+    const generate = vi.fn();
+    const msg = fakeMsg(
+      { jobId: "job-x", diagnosis: "Influenza" },
+      1,
+      requestSubject("refineField")
+    );
+    await consumeCaseGenerateMessage(msg, fakeGraph(), fakeService(generate));
+    expect(generate).not.toHaveBeenCalled();
+    expect(publishedSubjects()).toEqual([resultSubject("job-x")]);
   });
 
   it("jobId containing '.': terminates the message (it is a subject token)", async () => {

@@ -1,6 +1,6 @@
 {
   "title": "PlanPayload",
-  "description": "Plan-mode POST /api/cases 200; SSE `event: plan`; NATS cases.plan.<jobId>.",
+  "description": "Plan-mode a generation route's 200; SSE `event: plan`; NATS cases.plan.<jobId>.",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "type": "object",
   "properties": {

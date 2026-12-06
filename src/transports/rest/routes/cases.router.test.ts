@@ -1,4 +1,4 @@
-// `POST /api/cases` as a stream: content negotiation on one route,
+// `POST /api/cases/generation` as a stream: content negotiation on one route,
 // `event: accepted` before any node runs, heartbeat independent of label
 // cadence, body-level `jobId`, duplicate jobId → 409 on either path without
 // a second generation. Real wiring over real HTTP (`127.0.0.1:0`, global
@@ -179,7 +179,6 @@ async function startApp(
 
 function requestBody(overrides: Record<string, unknown> = {}): string {
   return JSON.stringify({
-    action: "generate",
     diagnosis: "Influenza",
     generationFlags: ["patient"],
     ...overrides,
@@ -263,7 +262,7 @@ async function waitUntil(
   }
 }
 
-describe("POST /api/cases — content negotiation, streaming, heartbeat", () => {
+describe("POST /api/cases/generation — content negotiation, streaming, heartbeat", () => {
   let server: Server | undefined;
 
   afterEach(async () => {
@@ -278,7 +277,7 @@ describe("POST /api/cases — content negotiation, streaming, heartbeat", () => 
     ({ server } = await startApp(graph, service, channel));
     const port = (server.address() as AddressInfo).port;
 
-    const res = await fetch(`http://127.0.0.1:${port}/api/cases`, {
+    const res = await fetch(`http://127.0.0.1:${port}/api/cases/generation`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -324,7 +323,7 @@ describe("POST /api/cases — content negotiation, streaming, heartbeat", () => 
     ({ server } = await startApp(graph, service, channel));
     const port = (server.address() as AddressInfo).port;
 
-    const res = await fetch(`http://127.0.0.1:${port}/api/cases`, {
+    const res = await fetch(`http://127.0.0.1:${port}/api/cases/generation`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -349,7 +348,7 @@ describe("POST /api/cases — content negotiation, streaming, heartbeat", () => 
     ({ server } = await startApp(graph, service, channel));
     const port = (server.address() as AddressInfo).port;
 
-    const res = await fetch(`http://127.0.0.1:${port}/api/cases`, {
+    const res = await fetch(`http://127.0.0.1:${port}/api/cases/generation`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -386,7 +385,7 @@ describe("POST /api/cases — content negotiation, streaming, heartbeat", () => 
     ({ server } = await startApp(graph, service, channel));
     const port = (server.address() as AddressInfo).port;
 
-    const res = await fetch(`http://127.0.0.1:${port}/api/cases`, {
+    const res = await fetch(`http://127.0.0.1:${port}/api/cases/generation`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -423,7 +422,7 @@ describe("POST /api/cases — content negotiation, streaming, heartbeat", () => 
       .spyOn(console, "error")
       .mockImplementation(() => {});
 
-    const res = await fetch(`http://127.0.0.1:${port}/api/cases`, {
+    const res = await fetch(`http://127.0.0.1:${port}/api/cases/generation`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -449,37 +448,46 @@ describe("POST /api/cases — content negotiation, streaming, heartbeat", () => 
     ({ server } = await startApp(graph, service, channel));
     const port = (server.address() as AddressInfo).port;
 
-    const firstRes = await fetch(`http://127.0.0.1:${port}/api/cases`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "text/event-stream",
-      },
-      body: requestBody({ jobId: "dup" }),
-    });
+    const firstRes = await fetch(
+      `http://127.0.0.1:${port}/api/cases/generation`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "text/event-stream",
+        },
+        body: requestBody({ jobId: "dup" }),
+      }
+    );
     const reader1 = firstRes.body!.getReader();
     await readUntil(reader1, (t) => t.includes("event: accepted"));
 
-    const jsonRes = await fetch(`http://127.0.0.1:${port}/api/cases`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-      },
-      body: requestBody({ jobId: "dup" }),
-    });
+    const jsonRes = await fetch(
+      `http://127.0.0.1:${port}/api/cases/generation`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: requestBody({ jobId: "dup" }),
+      }
+    );
     expect(jsonRes.status).toBe(409);
     const jsonBody = (await jsonRes.json()) as { error: { code: string } };
     expect(jsonBody.error.code).toBe("JOB_ALREADY_ACTIVE");
 
-    const sseRes = await fetch(`http://127.0.0.1:${port}/api/cases`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "text/event-stream",
-      },
-      body: requestBody({ jobId: "dup" }),
-    });
+    const sseRes = await fetch(
+      `http://127.0.0.1:${port}/api/cases/generation`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "text/event-stream",
+        },
+        body: requestBody({ jobId: "dup" }),
+      }
+    );
     expect(sseRes.status).toBe(409);
     const sseBody = (await sseRes.json()) as { error: { code: string } };
     expect(sseBody.error.code).toBe("JOB_ALREADY_ACTIVE");
@@ -495,14 +503,17 @@ describe("POST /api/cases — content negotiation, streaming, heartbeat", () => 
     ({ server } = await startApp(graph, service, channel));
     const port = (server.address() as AddressInfo).port;
 
-    const resultPromise = fetch(`http://127.0.0.1:${port}/api/cases`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-      },
-      body: requestBody({ jobId: "job-json-1" }),
-    });
+    const resultPromise = fetch(
+      `http://127.0.0.1:${port}/api/cases/generation`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: requestBody({ jobId: "job-json-1" }),
+      }
+    );
     release("job-json-1");
     const res = await resultPromise;
 
@@ -519,11 +530,14 @@ describe("POST /api/cases — content negotiation, streaming, heartbeat", () => 
     ({ server } = await startApp(graph, service, channel));
     const port = (server.address() as AddressInfo).port;
 
-    const resultPromise = fetch(`http://127.0.0.1:${port}/api/cases`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: requestBody({ jobId: "job-json-2" }),
-    });
+    const resultPromise = fetch(
+      `http://127.0.0.1:${port}/api/cases/generation`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: requestBody({ jobId: "job-json-2" }),
+      }
+    );
     release("job-json-2");
     const res = await resultPromise;
 
@@ -543,15 +557,18 @@ describe("POST /api/cases — content negotiation, streaming, heartbeat", () => 
 
     const controller = new AbortController();
     const jobId = "job-disconnect-sse";
-    const fetchPromise = fetch(`http://127.0.0.1:${port}/api/cases`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "text/event-stream",
-      },
-      body: requestBody({ jobId }),
-      signal: controller.signal,
-    });
+    const fetchPromise = fetch(
+      `http://127.0.0.1:${port}/api/cases/generation`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "text/event-stream",
+        },
+        body: requestBody({ jobId }),
+        signal: controller.signal,
+      }
+    );
 
     const res = await fetchPromise;
     const reader = res.body!.getReader();
@@ -578,15 +595,18 @@ describe("POST /api/cases — content negotiation, streaming, heartbeat", () => 
 
     const controller = new AbortController();
     const jobId = "job-disconnect-json";
-    const fetchPromise = fetch(`http://127.0.0.1:${port}/api/cases`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-      },
-      body: requestBody({ jobId }),
-      signal: controller.signal,
-    });
+    const fetchPromise = fetch(
+      `http://127.0.0.1:${port}/api/cases/generation`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: requestBody({ jobId }),
+        signal: controller.signal,
+      }
+    );
     fetchPromise.catch(() => {});
 
     await waitUntil(() => channel.state(jobId) === "active");
@@ -603,14 +623,17 @@ describe("POST /api/cases — content negotiation, streaming, heartbeat", () => 
     ({ server } = await startApp(graph, service, channel));
     const port = (server.address() as AddressInfo).port;
 
-    const res = await fetch(`http://127.0.0.1:${port}/api/cases?jobId=abc`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "text/event-stream",
-      },
-      body: requestBody(),
-    });
+    const res = await fetch(
+      `http://127.0.0.1:${port}/api/cases/generation?jobId=abc`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "text/event-stream",
+        },
+        body: requestBody(),
+      }
+    );
     const reader = res.body!.getReader();
 
     const text = await readUntil(reader, (t) => t.includes("event: accepted"));
@@ -626,7 +649,7 @@ describe("POST /api/cases — content negotiation, streaming, heartbeat", () => 
     ({ server } = await startApp(graph, service, channel));
     const port = (server.address() as AddressInfo).port;
 
-    const res = await fetch(`http://127.0.0.1:${port}/api/cases`, {
+    const res = await fetch(`http://127.0.0.1:${port}/api/cases/generation`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: requestBody({ jobId: "a.b" }),
@@ -644,25 +667,31 @@ describe("POST /api/cases — content negotiation, streaming, heartbeat", () => 
     ({ server } = await startApp(graph, service, channel));
     const port = (server.address() as AddressInfo).port;
 
-    const firstRes = await fetch(`http://127.0.0.1:${port}/api/cases`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "text/event-stream",
-      },
-      body: requestBody({ jobId: "job-queue-1" }),
-    });
+    const firstRes = await fetch(
+      `http://127.0.0.1:${port}/api/cases/generation`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "text/event-stream",
+        },
+        body: requestBody({ jobId: "job-queue-1" }),
+      }
+    );
     const reader1 = firstRes.body!.getReader();
     await readUntil(reader1, (t) => t.includes("event: accepted"));
 
-    const secondRes = await fetch(`http://127.0.0.1:${port}/api/cases`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "text/event-stream",
-      },
-      body: requestBody({ jobId: "job-queue-2" }),
-    });
+    const secondRes = await fetch(
+      `http://127.0.0.1:${port}/api/cases/generation`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "text/event-stream",
+        },
+        body: requestBody({ jobId: "job-queue-2" }),
+      }
+    );
     const reader2 = secondRes.body!.getReader();
 
     const acceptedText = await readUntil(reader2, (t) =>
@@ -701,7 +730,7 @@ describe("plan mode — a stateless call stops at its plan", () => {
     ({ server } = await startApp(graph, service, channel));
     const port = (server.address() as AddressInfo).port;
 
-    const res = await fetch(`http://127.0.0.1:${port}/api/cases`, {
+    const res = await fetch(`http://127.0.0.1:${port}/api/cases/generation`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -734,7 +763,7 @@ describe("plan mode — a stateless call stops at its plan", () => {
     ({ server } = await startApp(graph, service, channel));
     const port = (server.address() as AddressInfo).port;
 
-    const res = await fetch(`http://127.0.0.1:${port}/api/cases`, {
+    const res = await fetch(`http://127.0.0.1:${port}/api/cases/generation`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -768,7 +797,7 @@ describe("plan mode — a stateless call stops at its plan", () => {
     ({ server } = await startApp(graph, service, channel));
     const port = (server.address() as AddressInfo).port;
 
-    const res = await fetch(`http://127.0.0.1:${port}/api/cases`, {
+    const res = await fetch(`http://127.0.0.1:${port}/api/cases/generation`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -800,21 +829,23 @@ describe("plan mode — a stateless call stops at its plan", () => {
     ({ server } = await startApp(graph, service, channel));
     const port = (server.address() as AddressInfo).port;
 
-    const res = await fetch(`http://127.0.0.1:${port}/api/cases`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-      },
-      body: requestBody({
-        action: "acceptPlan",
-        jobId: "job-plan-malformed",
-        plan: [
-          { fixed: true, text: "## General" },
-          { fixed: true, text: "## Patient" },
-        ],
-      }),
-    });
+    const res = await fetch(
+      `http://127.0.0.1:${port}/api/cases/generation/plan`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: requestBody({
+          jobId: "job-plan-malformed",
+          plan: [
+            { fixed: true, text: "## General" },
+            { fixed: true, text: "## Patient" },
+          ],
+        }),
+      }
+    );
 
     expect(res.status).toBe(400);
     const body = (await res.json()) as { error: { code: string } };
@@ -826,7 +857,7 @@ describe("plan mode — a stateless call stops at its plan", () => {
     ({ server } = await startApp(graph, service, channel));
     const port = (server.address() as AddressInfo).port;
 
-    await fetch(`http://127.0.0.1:${port}/api/cases`, {
+    await fetch(`http://127.0.0.1:${port}/api/cases/generation`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -835,7 +866,7 @@ describe("plan mode — a stateless call stops at its plan", () => {
       body: planRequestBody({ jobId: "job-plan-reuse" }),
     });
 
-    const res = await fetch(`http://127.0.0.1:${port}/api/cases`, {
+    const res = await fetch(`http://127.0.0.1:${port}/api/cases/generation`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -845,6 +876,100 @@ describe("plan mode — a stateless call stops at its plan", () => {
     });
 
     expect(res.status).not.toBe(409);
+  });
+});
+
+describe("one route per action", () => {
+  let server: Server | undefined;
+
+  afterEach(async () => {
+    if (server) {
+      await new Promise<void>((resolve) => server!.close(() => resolve()));
+      server = undefined;
+    }
+  });
+
+  const routes = [
+    ["POST", "/api/cases/generation", "generate"],
+    ["POST", "/api/cases/generation/plan", "acceptPlan"],
+    ["PATCH", "/api/cases/generation/plan", "refinePlan"],
+    ["PATCH", "/api/cases/generation", "refineField"],
+  ] as const;
+
+  const plan = [
+    { fixed: false, text: "" },
+    { fixed: true, text: "## General" },
+    { fixed: false, text: "" },
+  ];
+  const bodies = {
+    generate: {},
+    acceptPlan: { plan },
+    refinePlan: { plan, section: 1 },
+    refineField: { regenerate: [{ path: ["chiefComplaint"] }] },
+  };
+
+  it.each(routes)(
+    "%s %s reaches the service as '%s'",
+    async (method, path, action) => {
+      const { channel, graph } = createHarness();
+      // Stub service: the route's only job is to name the action.
+      const start = vi.fn(() => ({
+        accepted: true as const,
+        jobId: "job-r",
+        result: Promise.resolve({
+          jobId: "job-r",
+          status: "failed" as const,
+          error: new AppError("stub", "TEAPOT", 418),
+        }),
+      }));
+      const service = {
+        start,
+        cancel: vi.fn(),
+      } as unknown as CaseGenerationService;
+      ({ server } = await startApp(graph, service, channel));
+      const port = (server.address() as AddressInfo).port;
+
+      const res = await fetch(`http://127.0.0.1:${port}${path}`, {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          diagnosis: "Influenza",
+          ...bodies[action],
+        }),
+      });
+
+      expect(res.status).toBe(418);
+      expect(start).toHaveBeenCalledTimes(1);
+      expect(start.mock.calls[0]![0]).toMatchObject({ action });
+    }
+  );
+
+  it("a body of another action is a 400 on this route", async () => {
+    const { channel, service, graph } = createHarness();
+    ({ server } = await startApp(graph, service, channel));
+    const port = (server.address() as AddressInfo).port;
+
+    const res = await fetch(`http://127.0.0.1:${port}/api/cases/generation`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: requestBody(),
+    });
+
+    expect(res.status).toBe(400);
+  });
+
+  it("POST /api/cases is gone: 404", async () => {
+    const { channel, service, graph } = createHarness();
+    ({ server } = await startApp(graph, service, channel));
+    const port = (server.address() as AddressInfo).port;
+
+    const res = await fetch(`http://127.0.0.1:${port}/api/cases`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: requestBody(),
+    });
+
+    expect(res.status).toBe(404);
   });
 });
 

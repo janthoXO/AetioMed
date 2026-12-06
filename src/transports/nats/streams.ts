@@ -11,7 +11,7 @@ import {
   REQUEST_ACK_WAIT_MS,
   REQUEST_CONSUMER,
   REQUEST_MAX_ATTEMPTS,
-  REQUEST_SUBJECT,
+  REQUEST_SUBJECTS,
   STREAMS,
 } from "./subjects.js";
 
@@ -76,6 +76,8 @@ export async function ensureStreams(jsm: JetStreamManager): Promise<void> {
   try {
     await jsm.consumers.info(REQUESTS_STREAM.name, REQUEST_CONSUMER);
     await jsm.consumers.update(REQUESTS_STREAM.name, REQUEST_CONSUMER, {
+      // Widened from `cases.request.generate` when requests became one subject per action.
+      filter_subject: REQUEST_SUBJECTS,
       ack_wait: ackWait,
       max_deliver: maxDeliver,
     });
@@ -89,7 +91,7 @@ export async function ensureStreams(jsm: JetStreamManager): Promise<void> {
     console.log(`[NATS] Creating consumer ${REQUEST_CONSUMER}...`);
     await jsm.consumers.add(REQUESTS_STREAM.name, {
       durable_name: REQUEST_CONSUMER,
-      filter_subject: REQUEST_SUBJECT,
+      filter_subject: REQUEST_SUBJECTS,
       ack_policy: AckPolicy.Explicit,
       ack_wait: ackWait,
       max_deliver: maxDeliver,

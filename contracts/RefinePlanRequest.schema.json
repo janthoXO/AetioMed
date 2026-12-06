@@ -1,0 +1,164 @@
+{
+  "title": "RefinePlanRequest",
+  "description": "Body of the `refinePlan` action: see openapi.json for its REST route, asyncapi.json for its NATS subject (jobId required there).",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "jobId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,128}$",
+      "description": "Client-chosen job id (e.g. a UUID). Reusing the id of a running or recently finished job is rejected."
+    },
+    "icd": {
+      "description": "ICD-11 code: a stem code ('CA40.Z') or a post-coordinated cluster ('CA40.Z&XB22'). With ICD configured ('ICD' in /api/features) it alone identifies the diagnosis and wins over 'diagnosis', and a cluster ICD rejects is a 400; without, it rides along unchecked.",
+      "type": "string",
+      "format": "icd",
+      "pattern": "^[0-9A-Z][A-Z][0-9][0-9A-Z](\\.[0-9A-Z]{1,2})?(&X[0-9A-Z]{3,5}|\\/[0-9A-Z][A-Z][0-9][0-9A-Z](\\.[0-9A-Z]{1,2})?)*$"
+    },
+    "diagnosis": {
+      "description": "Diagnosis name, in the request language. Required without ICD; with ICD it must match an ICD-11 title or synonym exactly.",
+      "type": "string"
+    },
+    "language": {
+      "default": "en",
+      "description": "Language to generate the case in. One of: en, de. Defaults to 'en'.",
+      "type": "string",
+      "enum": [
+        "en",
+        "de"
+      ]
+    },
+    "difficulty": {
+      "description": "How unclear the diagnosis should be to a student working through the case. 'easy' features a clean, classic subset of symptoms with definitive procedure results; 'medium' adds distractor symptoms from other diseases and minor/borderline changes in procedure results; 'hard' presents an atypical case with omitted hallmark symptoms and ambiguous procedure results. Defaults to 'medium'.",
+      "type": "string",
+      "enum": [
+        "easy",
+        "medium",
+        "hard"
+      ]
+    },
+    "llmConfig": {
+      "description": "Optional per-request model selection for the LLM used in case generation. Applies to all internal roles (generator/judge/translator) uniformly — per-role overrides are not supported in the request body.",
+      "type": "object",
+      "properties": {
+        "provider": {
+          "type": "string",
+          "enum": [
+            "ollama",
+            "google",
+            "openai"
+          ]
+        },
+        "model": {
+          "type": "string"
+        },
+        "apiKey": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string",
+          "format": "uri"
+        },
+        "outputFormat": {
+          "default": "json",
+          "type": "string",
+          "enum": [
+            "json",
+            "text"
+          ]
+        },
+        "enableThinking": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "provider",
+        "model"
+      ]
+    },
+    "context": {
+      "description": "Opaque cache from an earlier response, sent back unread. Optional: without it (or with a stale one) the call only does more work.",
+      "type": "string"
+    },
+    "plan": {
+      "maxItems": 200,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "fixed": {
+            "type": "boolean"
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 20000
+          }
+        },
+        "required": [
+          "fixed",
+          "text"
+        ]
+      },
+      "description": "The plan as the reviewer has it now."
+    },
+    "section": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991,
+      "description": "The section to refine: index of its fixed heading segment."
+    },
+    "instruction": {
+      "description": "Refine: what to change, in the request language. Absent: reroll, an alternative from the same inputs.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4000
+    },
+    "userInstructions": {
+      "description": "The generate call's instructions: the refine keeps their intent.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4000
+    },
+    "recipe": {
+      "description": "The plan's recipe as returned with it: the judge holds the refine to it. Absent: not checked.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "referral",
+              "patient"
+            ]
+          },
+          "class": {
+            "type": "string",
+            "enum": [
+              "correct",
+              "partial",
+              "wrong"
+            ]
+          },
+          "partialType": {
+            "type": "string",
+            "enum": [
+              "too_broad",
+              "same_organ",
+              "finding",
+              "complication"
+            ]
+          }
+        },
+        "required": [
+          "source",
+          "class"
+        ]
+      }
+    }
+  },
+  "required": [
+    "plan",
+    "section"
+  ]
+}

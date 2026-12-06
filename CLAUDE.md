@@ -15,7 +15,7 @@ pnpm lint:fix     # eslint --fix
 pnpm format       # prettier --write src (markdown, package.json, workflows and scripts/ are not covered)
 pnpm format:check # prettier --check src
 pnpm graph:export # export LangGraph diagrams as SVGs (scripts/exportGraphs.ts)
-pnpm contracts:export # write JSON Schemas of src/api/ to contracts/ (CI fails when stale)
+pnpm contracts:export # write JSON Schemas of src/api/ plus openapi.json (REST) and asyncapi.json (NATS) to contracts/ (CI fails when stale)
 pnpm db:generate  # drizzle-kit generate — regenerate SQL migrations in drizzle/
 ```
 
@@ -138,8 +138,10 @@ _is_ generated wins over its section (`altOf`).
 
 **The generator is stateless between calls (#159).** A call carries everything it needs — its
 request — and nothing survives it: no job record, no checkpoint, no stored API key. The request is
-one schema, `z.discriminatedUnion("action", …)` (`api/CaseGenerationRequest.ts`), four actions
-that are each a complete call (#272). Every one carries `diagnosis`/`icd` (resolved on **every**
+one schema per action (`makeCaseGenerationRequestSchemas`, `api/CaseGenerationRequest.ts`), four
+actions that are each a complete call (#272). The body has **no `action` field**: REST takes the
+action from the route, NATS from the subject's last token, and `parseCaseGenerationRequest`
+adds it for the service. Every one carries `diagnosis`/`icd` (resolved on **every**
 call, `resolveDiagnosis`), `language`, `difficulty`, `llmConfig`, `jobId` and an optional `context`:
 
 - `generate` — `generationFlags`, `userInstructions` (one string, absent = none), `mode`
@@ -883,7 +885,7 @@ below), never by reaching into `GraphAppContext` directly:
 - `GET /api/health` (not part of the read model — a liveness probe, not a domain read)
 - `GET /api/features`, `GET /api/allowedLlms` — inline handlers calling
   `readModel.features()`/`readModel.allowedLlms()`
-- `routes/cases.router.ts` — `POST /api/cases` (content negotiation — see below) and
+- `routes/cases.router.ts` — one route per action, the resource in the URL (see below), and
   `DELETE /api/cases/:jobId` (cancel, through the `JobDirectory` — see below)
 - `routes/procedures.router.ts` — `GET /api/procedures`, calling `readModel.procedures()`
 - `routes/labels.router.ts` — `GET /api/cases/:jobId/labels` (SSE, `event: label`, through the
@@ -906,9 +908,12 @@ detaching via the returned `stop` on `req.on("close")`. `DELETE /api/cases/:jobI
 are both `404` (`NOT_FOUND`, with the message distinguishing "already finished" from "no active
 generation" — a client that wants to tell those apart reads the message, not the status code).
 
-**`POST /api/cases` is REST's synchronous transport, opened as a stream (#143), and answers one
+**The four generation routes are REST's synchronous transport, opened as a stream (#143), and answers one
 _call_ — a plan-mode call without a plan stops at its plan, everything else runs to a case or an
-error, all in this one request.** Content negotiation, not a second endpoint per mode: `Accept:
+error, all in this one request.** One route per action — `POST /api/cases/generation` (`generate`), `POST /api/cases/generation/plan`
+(`acceptPlan`), `PATCH /api/cases/generation/plan` (`refinePlan`), `PATCH /api/cases/generation`
+(`refineField`); `POST /api/cases` is gone (404). One handler for all four, content negotiation,
+not a second endpoint per mode: `Accept:
 application/json` (or no preference) blocks and returns the outcome — the case (`200`), a
 plan-mode plan (`200`, `{jobId, mode, language, plan}`), or the error; `Accept:
 text/event-stream` opens SSE on the response — `event: accepted {jobId}` written **before any
@@ -924,9 +929,8 @@ stay silent for minutes, long enough for a proxy to treat the connection as idle
 telemetry are two concerns that happen to coincide, not one mechanism. `jobId` is a **body
 field**, validated against `src/api/JobId.ts`'s `JobIdSchema` since it is also a NATS subject
 token (`cases.result.<jobId>`) even when the request arrives over REST — the `?jobId=` query
-param is gone. The body is **one `z.discriminatedUnion("action", …)`** (#272): `generate`,
-`acceptPlan`, `refinePlan`, `refineField`, each a complete request — no first-call/continuation
-split. The same jobId as the plan's own call is fine (#159) — the per-job channel allows exactly this
+param is gone. The body is that action's own DTO (#272), a complete request — no first-call/continuation
+split and no discriminator field. The same jobId as the plan's own call is fine (#159) — the per-job channel allows exactly this
 one reuse after a `planned` outcome (see `core/jobEvents/channel.ts`'s `open()` above). A
 duplicate jobId otherwise (still running, or finished within the channel's tombstone window) is
 a 409 `JOB_ALREADY_ACTIVE`/`JOB_ALREADY_COMPLETED` on either Accept path, answered before any
@@ -947,9 +951,12 @@ other consumer).
 
 Three JetStream streams (`src/transports/nats/subjects.ts`, `streams.ts`):
 
-- **`CASE_REQUESTS`** (workqueue) — subjects `cases.request.*`. A submitted job
-  (`cases.request.generate`) is taken by exactly one worker via the durable pull consumer
-  `case-request-worker` (`REQUEST_CONSUMER`).
+- **`CASE_REQUESTS`** (workqueue) — subjects `cases.request.*`, one per action:
+  `cases.request.generate|acceptPlan|refinePlan|refineField` (`requestSubject(action)`; the body is
+  that action's DTO, an unknown last token answers `INVALID_REQUEST_BODY` on
+  `cases.result.<jobId>`). A submitted job is taken by exactly one worker via the durable pull consumer
+  `case-request-worker` (`REQUEST_CONSUMER`), whose filter `ensureStreams` widens on startup from
+  the old single `cases.request.generate`.
 - **`CASE_RESULTS`** (limits, `max_age` ~1h) — subjects `cases.result.*`. A job's result is
   published on its own subject, `cases.result.<jobId>` (`resultSubject`), so any number of
   independent consumers can each read it, with replay — this is what makes "NATS provides the
@@ -1125,7 +1132,7 @@ the not-yet-acquired case below. `CaseGenerationService` is constructed with one
 sized to `MAX_CONCURRENT_GENERATIONS` (default 4); `generate(req, { slot? })`'s `opts.slot` lets
 a caller hand in a slot it already holds instead of acquiring its own — the NATS worker calls
 `service.reserveSlot()` and only then pulls a message off `CASE_REQUESTS`, so a request nothing
-can run yet is never even dequeued into memory, while REST's `POST /api/cases` just lets
+can run yet is never even dequeued into memory, while REST's generation routes just let
 `generate` acquire its own slot inline. Either way the service releases the slot exactly once
 when the job ends, including when a slot handed in turns out to address a duplicate `jobId` (a 409) that never runs.
 

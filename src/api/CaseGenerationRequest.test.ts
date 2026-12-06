@@ -1,14 +1,19 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod/v4";
-import { makeCaseGenerationRequestSchema } from "./CaseGenerationRequest.js";
+import {
+  ACTIONS,
+  makeCaseGenerationRequestSchemas,
+  parseCaseGenerationRequest,
+} from "./CaseGenerationRequest.js";
 import { ConfigSchema } from "@/core/graph/config.js";
 
-const schema = makeCaseGenerationRequestSchema(
-  ConfigSchema.parse({ LLM_PROVIDER: "ollama", LLM_MODEL: "llama3.1" }),
-  { icd: false }
-);
+const baseEnv = { LLM_PROVIDER: "ollama", LLM_MODEL: "llama3.1" };
+const schemas = makeCaseGenerationRequestSchemas(ConfigSchema.parse(baseEnv), {
+  icd: false,
+});
+const schema = schemas.generate;
 
-describe("CaseGenerationRequestSchema — actions", () => {
+describe("CaseGenerationRequest — one schema per action", () => {
   const plan = [
     { fixed: false, text: "" },
     { fixed: true, text: "## General" },
@@ -16,20 +21,32 @@ describe("CaseGenerationRequestSchema — actions", () => {
   ];
 
   it("generate defaults language to en and mode to normal", () => {
-    const r = schema.parse({ action: "generate", diagnosis: "Influenza" });
+    const r = schemas.generate.parse({ diagnosis: "Influenza" });
     expect(r.language).toBe("en");
-    expect(r).toMatchObject({ mode: "normal" });
+    expect(r.mode).toBe("normal");
   });
 
-  it("a body without a known action is rejected", () => {
-    expect(schema.safeParse({ diagnosis: "Influenza" }).success).toBe(false);
-    expect(
-      schema.safeParse({ action: "continue", diagnosis: "Influenza" }).success
-    ).toBe(false);
+  it("the body carries no action: the parser adds the one the route or subject named", () => {
+    const r = parseCaseGenerationRequest(schemas, "generate", {
+      diagnosis: "Influenza",
+    });
+    expect(r.success && r.data.action).toBe("generate");
+    // An 'action' in the body is not a discriminator: it is ignored.
+    const spoofed = parseCaseGenerationRequest(schemas, "generate", {
+      action: "refineField",
+      diagnosis: "Influenza",
+    });
+    expect(spoofed.success && spoofed.data.action).toBe("generate");
+    expect(ACTIONS).toEqual([
+      "generate",
+      "acceptPlan",
+      "refinePlan",
+      "refineField",
+    ]);
   });
 
   it("userInstructions is one string", () => {
-    const ok = { action: "generate", diagnosis: "Influenza" };
+    const ok = { diagnosis: "Influenza" };
     expect(schema.safeParse({ ...ok, userInstructions: "x" }).success).toBe(
       true
     );
@@ -40,18 +57,14 @@ describe("CaseGenerationRequestSchema — actions", () => {
 
   it("acceptPlan and refinePlan need a plan; every action needs a diagnosis (#238)", () => {
     expect(
-      schema.safeParse({ action: "acceptPlan", diagnosis: "Influenza" }).success
+      schemas.acceptPlan.safeParse({ diagnosis: "Influenza" }).success
     ).toBe(false);
     expect(
-      schema.safeParse({ action: "acceptPlan", diagnosis: "Influenza", plan })
-        .success
+      schemas.acceptPlan.safeParse({ diagnosis: "Influenza", plan }).success
     ).toBe(true);
-    expect(schema.safeParse({ action: "acceptPlan", plan }).success).toBe(
-      false
-    );
+    expect(schemas.acceptPlan.safeParse({ plan }).success).toBe(false);
     expect(
-      schema.safeParse({
-        action: "refinePlan",
+      schemas.refinePlan.safeParse({
         diagnosis: "Influenza",
         plan,
         section: 1,
@@ -62,8 +75,7 @@ describe("CaseGenerationRequestSchema — actions", () => {
   });
 
   it("a non-canonical plan fails with the canonical-shape message", () => {
-    const r = schema.safeParse({
-      action: "acceptPlan",
+    const r = schemas.acceptPlan.safeParse({
       diagnosis: "Influenza",
       plan: [{ fixed: true, text: "## General" }],
     });
@@ -74,51 +86,53 @@ describe("CaseGenerationRequestSchema — actions", () => {
   });
 
   it("refineField: sections default to empty, target is optional, outline paths are gone", () => {
-    const r = schema.parse({
-      action: "refineField",
+    const r = schemas.refineField.parse({
       diagnosis: "Influenza",
       regenerate: [{ path: ["chiefComplaint"] }],
     });
-    expect(r).toMatchObject({ sections: {} });
-    expect("target" in r && r.target).toBeFalsy();
+    expect(r.sections).toEqual({});
+    expect(r.target).toBeUndefined();
     expect(
-      schema.safeParse({
-        action: "refineField",
+      schemas.refineField.safeParse({
         diagnosis: "Influenza",
         regenerate: [{ path: ["outline"] }],
       }).success
     ).toBe(false);
   });
 
+  it("an action's schema does not accept another action's body", () => {
+    expect(
+      schemas.generate.safeParse({
+        diagnosis: "Influenza",
+        regenerate: [{ path: ["chiefComplaint"] }],
+      }).success
+    ).toBe(true); // unknown keys are stripped, not an error
+    expect(
+      schemas.refineField.safeParse({ diagnosis: "Influenza" }).success
+    ).toBe(false);
+  });
+
   it("context is optional on every action and passes through unread", () => {
-    const r = schema.parse({
-      action: "generate",
-      diagnosis: "Influenza",
-      context: "garbage",
-    });
+    const r = schema.parse({ diagnosis: "Influenza", context: "garbage" });
     expect(r.context).toBe("garbage");
   });
 
-  it("contract: one branch per action", () => {
-    const json = z.toJSONSchema(schema, { io: "input" }) as {
-      oneOf?: { properties: { action: { const: string } } }[];
-      anyOf?: { properties: { action: { const: string } } }[];
-    };
-    const branches = json.oneOf ?? json.anyOf!;
-    expect(branches.map((b) => b.properties.action.const)).toEqual([
-      "generate",
-      "acceptPlan",
-      "refinePlan",
-      "refineField",
-    ]);
+  it("contract: every action exports a plain object schema without an action property", () => {
+    for (const action of ACTIONS) {
+      const json = z.toJSONSchema(schemas[action], { io: "input" }) as {
+        type?: string;
+        properties: Record<string, unknown>;
+      };
+      expect(json.type).toBe("object");
+      expect(json.properties).not.toHaveProperty("action");
+    }
   });
 });
 
-describe("CaseGenerationRequestSchema — generationFlags", () => {
+describe("CaseGenerationRequest — generationFlags", () => {
   it("rejects an explicit empty array", () => {
     // `.min(1)` must reject `[]` at API boundary: 400, not 500 from graph.
     const result = schema.safeParse({
-      action: "generate",
       diagnosis: "Influenza",
       generationFlags: [],
     });
@@ -127,10 +141,7 @@ describe("CaseGenerationRequestSchema — generationFlags", () => {
   });
 
   it("defaults to all four fields when omitted", () => {
-    const result = schema.parse({
-      action: "generate",
-      diagnosis: "Influenza",
-    });
+    const result = schema.parse({ diagnosis: "Influenza" });
 
     expect(result.generationFlags).toEqual([
       "patient",
@@ -142,7 +153,6 @@ describe("CaseGenerationRequestSchema — generationFlags", () => {
 
   it("accepts a procedures-only request — the service expands it internally", () => {
     const result = schema.parse({
-      action: "generate",
       diagnosis: "Influenza",
       generationFlags: ["procedures"],
     });
@@ -151,19 +161,14 @@ describe("CaseGenerationRequestSchema — generationFlags", () => {
   });
 });
 
-describe("CaseGenerationRequestSchema — language", () => {
+describe("CaseGenerationRequest — language", () => {
   it("accepts a language in the deployment's configured LANGUAGES", () => {
-    const configuredSchema = makeCaseGenerationRequestSchema(
-      ConfigSchema.parse({
-        LLM_PROVIDER: "ollama",
-        LLM_MODEL: "llama3.1",
-        LANGUAGES: "en,de,fr",
-      }),
+    const configuredSchema = makeCaseGenerationRequestSchemas(
+      ConfigSchema.parse({ ...baseEnv, LANGUAGES: "en,de,fr" }),
       { icd: false }
-    );
+    ).generate;
 
     const result = configuredSchema.safeParse({
-      action: "generate",
       diagnosis: "Influenza",
       language: "fr",
     });
@@ -174,7 +179,6 @@ describe("CaseGenerationRequestSchema — language", () => {
   it("rejects a language outside the deployment's configured LANGUAGES as a validation (400-worthy) failure, not a 500", () => {
     // Default LANGUAGES is en,de — es is not configured.
     const result = schema.safeParse({
-      action: "generate",
       diagnosis: "Influenza",
       language: "es",
     });
@@ -184,7 +188,6 @@ describe("CaseGenerationRequestSchema — language", () => {
 
   it("rejects a language name: the wire value is a code", () => {
     const result = schema.safeParse({
-      action: "generate",
       diagnosis: "Influenza",
       language: "German",
     });
@@ -193,39 +196,26 @@ describe("CaseGenerationRequestSchema — language", () => {
   });
 });
 
-describe("CaseGenerationRequestSchema — diagnosis by ICD config (#238)", () => {
-  const base = { LLM_PROVIDER: "ollama", LLM_MODEL: "llama3.1" };
-  const withIcd = makeCaseGenerationRequestSchema(ConfigSchema.parse(base), {
-    icd: true,
-  });
-  const withoutIcd = makeCaseGenerationRequestSchema(ConfigSchema.parse(base), {
-    icd: false,
-  });
+describe("CaseGenerationRequest — diagnosis by ICD config (#238)", () => {
+  const withIcd = makeCaseGenerationRequestSchemas(
+    ConfigSchema.parse(baseEnv),
+    {
+      icd: true,
+    }
+  ).generate;
+  const withoutIcd = schemas.generate;
 
   it("ICD on: icd alone or a name alone is enough, neither is a 400", () => {
-    expect(withIcd.safeParse({ action: "generate", icd: "CA40" }).success).toBe(
-      true
-    );
-    expect(
-      withIcd.safeParse({ action: "generate", diagnosis: "Pneumonia" }).success
-    ).toBe(true);
-    expect(withIcd.safeParse({ action: "generate" }).success).toBe(false);
+    expect(withIcd.safeParse({ icd: "CA40" }).success).toBe(true);
+    expect(withIcd.safeParse({ diagnosis: "Pneumonia" }).success).toBe(true);
+    expect(withIcd.safeParse({}).success).toBe(false);
   });
 
   it("ICD off: a name is required, icd only rides along", () => {
+    expect(withoutIcd.safeParse({ icd: "CA40" }).success).toBe(false);
+    expect(withoutIcd.safeParse({ diagnosis: "Pneumonia" }).success).toBe(true);
     expect(
-      withoutIcd.safeParse({ action: "generate", icd: "CA40" }).success
-    ).toBe(false);
-    expect(
-      withoutIcd.safeParse({ action: "generate", diagnosis: "Pneumonia" })
-        .success
-    ).toBe(true);
-    expect(
-      withoutIcd.safeParse({
-        action: "generate",
-        diagnosis: "Pneumonia",
-        icd: "CA40",
-      }).success
+      withoutIcd.safeParse({ diagnosis: "Pneumonia", icd: "CA40" }).success
     ).toBe(true);
   });
 });

@@ -544,15 +544,18 @@ describe.skipIf(!NATS_TEST_URL)("NATS parity", () => {
         );
         await new Promise((resolve) => setTimeout(resolve, 100));
 
-        const res = await fetch(`http://127.0.0.1:${port}/api/cases`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            diagnosis: "Influenza",
-            generationFlags: ["patient"],
-            jobId: "job-rest-1",
-          }),
-        });
+        const res = await fetch(
+          `http://127.0.0.1:${port}/api/cases/generation`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              diagnosis: "Influenza",
+              generationFlags: ["patient"],
+              jobId: "job-rest-1",
+            }),
+          }
+        );
         expect(res.status, await res.clone().text()).toBe(200);
 
         const events = await collecting;
@@ -850,7 +853,7 @@ describe.skipIf(!NATS_TEST_URL)("partial NATS backbone", () => {
         // Watch, not collect: observer stream never carries the case.
         expect(text).not.toContain("patient");
 
-        // (b) job submitted via A's POST /api/cases, watched over NATS from
+        // (b) job submitted via A's POST /api/cases/generation, watched over NATS from
         // B's own connection.
         const jobIdB = "job-145-b";
         const collecting = (async () => {
@@ -863,15 +866,18 @@ describe.skipIf(!NATS_TEST_URL)("partial NATS backbone", () => {
           return labels;
         })();
 
-        const postPromise = fetch(`http://127.0.0.1:${port}/api/cases`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            diagnosis: "Influenza",
-            generationFlags: ["patient"],
-            jobId: jobIdB,
-          }),
-        });
+        const postPromise = fetch(
+          `http://127.0.0.1:${port}/api/cases/generation`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              diagnosis: "Influenza",
+              generationFlags: ["patient"],
+              jobId: jobIdB,
+            }),
+          }
+        );
 
         const labels = await collecting;
         expect(labels.length).toBeGreaterThan(0);
@@ -1190,9 +1196,10 @@ describe.skipIf(!NATS_TEST_URL)("plan mode over NATS", () => {
           plan: unknown;
         };
         await js.publish(
-          "cases.request.generate",
+          "cases.request.acceptPlan",
           JSON.stringify({
             jobId: "job-plan-1",
+            diagnosis: "Influenza",
             language: "en",
             context,
             plan: segments,

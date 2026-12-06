@@ -183,10 +183,9 @@ function makeActions(config: Config) {
           "without it (or with a stale one) the call only does more work."
       ),
   };
-  return z.discriminatedUnion("action", [
-    z.object({
+  return {
+    generate: z.object({
       ...base,
-      action: z.literal("generate"),
       generationFlags,
       userInstructions: UserInstructionsSchema.optional(),
       mode: RunModeSchema.default("normal").describe(
@@ -194,17 +193,15 @@ function makeActions(config: Config) {
           "plan exists and returns it in the request language for review."
       ),
     }),
-    z.object({
+    acceptPlan: z.object({
       ...base,
-      action: z.literal("acceptPlan"),
       generationFlags,
       plan: planSchema.describe(
         "The plan to generate the case from, as returned, possibly edited. Fixed segments unchanged."
       ),
     }),
-    z.object({
+    refinePlan: z.object({
       ...base,
-      action: z.literal("refinePlan"),
       plan: planSchema.describe("The plan as the reviewer has it now."),
       section: index.describe(
         "The section to refine: index of its fixed heading segment."
@@ -217,9 +214,8 @@ function makeActions(config: Config) {
         "The plan's recipe as returned with it: the judge holds the refine to it. Absent: not checked."
       ),
     }),
-    z.object({
+    refineField: z.object({
       ...base,
-      action: z.literal("refineField"),
       regenerate: z
         .array(RegenerateSchema)
         .min(1)
@@ -232,25 +228,61 @@ function makeActions(config: Config) {
       ),
       sections: SectionsSchema.default({}),
     }),
-  ]);
+  };
 }
 
+type Actions = ReturnType<typeof makeActions>;
+export type Action = keyof Actions;
+export const ACTIONS = [
+  "generate",
+  "acceptPlan",
+  "refinePlan",
+  "refineField",
+] as const satisfies readonly Action[];
+
 /**
- * One schema for every action, discriminated by `action`. Parser for both
- * transports and the exported contract.
+ * One request DTO per action. The action is not in the body: REST takes it
+ * from the route, NATS from the subject's last token. Parsers for both
+ * transports and the exported contracts.
  */
-export function makeCaseGenerationRequestSchema(
+export function makeCaseGenerationRequestSchemas(
   config: Config,
   { icd }: { icd: boolean }
 ) {
-  return withRules(makeActions(config), config, icd);
+  const actions = makeActions(config);
+  return {
+    generate: withRules(actions.generate, config, icd),
+    acceptPlan: withRules(actions.acceptPlan, config, icd),
+    refinePlan: withRules(actions.refinePlan, config, icd),
+    refineField: withRules(actions.refineField, config, icd),
+  };
 }
 
-export type CaseGenerationRequestSchema = ReturnType<
-  typeof makeCaseGenerationRequestSchema
+export type CaseGenerationRequestSchemas = ReturnType<
+  typeof makeCaseGenerationRequestSchemas
 >;
-export type CaseGenerationRequest = z.output<ReturnType<typeof makeActions>>;
-export type RequestOf<A extends CaseGenerationRequest["action"]> = Extract<
+/** A parsed request with the action its route or subject named. */
+export type CaseGenerationRequest = {
+  [A in Action]: { action: A } & z.output<Actions[A]>;
+}[Action];
+export type RequestOf<A extends Action> = Extract<
   CaseGenerationRequest,
   { action: A }
 >;
+
+/** Parse a body for an action: the request, or the zod error. */
+export function parseCaseGenerationRequest(
+  schemas: CaseGenerationRequestSchemas,
+  action: Action,
+  body: unknown
+):
+  | { success: true; data: CaseGenerationRequest }
+  | { success: false; error: z.ZodError } {
+  const parsed = schemas[action].safeParse(body);
+  return parsed.success
+    ? {
+        success: true,
+        data: { ...parsed.data, action } as CaseGenerationRequest,
+      }
+    : { success: false, error: parsed.error };
+}

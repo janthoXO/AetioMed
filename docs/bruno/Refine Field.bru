@@ -4,8 +4,8 @@ meta {
   seq: 16
 }
 
-post {
-  url: {{base_url}}/api/cases
+patch {
+  url: {{base_url}}/api/cases/generation
   body: json
   auth: inherit
 }
@@ -25,7 +25,6 @@ body:json {
   // ["procedures", code(, i)]. Answers `done` with `pieces` (a unit may
   // carry `changedParts`).
   {
-    "action": "refineField",
     "diagnosis": "diabetes",
     "language": "de",
     "target": {

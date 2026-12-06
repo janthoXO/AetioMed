@@ -3,10 +3,9 @@
 export {
   makeCaseGenerationRequestSchema,
   type CaseGenerationRequest,
-  type FirstCallRequest,
-  type ContinuationRequest,
+  type RequestOf,
   type Regenerate,
-  type CurrentCase,
+  type Target,
   CasePathSchema,
 } from "./CaseGenerationRequest.js";
 

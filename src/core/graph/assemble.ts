@@ -98,9 +98,7 @@ function requestNeedsTranslationIn(state: {
   userInstructions?: UserInstructions | undefined;
 }): "translate" | "skip" {
   const language = getRequestContext()?.language;
-  const hasInstructions =
-    state.userInstructions !== undefined &&
-    Object.keys(state.userInstructions).length > 0;
+  const hasInstructions = !!state.userInstructions;
   return language && language !== "en" && hasInstructions
     ? "translate"
     : "skip";

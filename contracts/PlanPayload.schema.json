@@ -43,6 +43,44 @@
         "additionalProperties": false
       }
     },
+    "recipe": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "referral",
+              "patient"
+            ]
+          },
+          "class": {
+            "type": "string",
+            "enum": [
+              "correct",
+              "partial",
+              "wrong"
+            ]
+          },
+          "partialType": {
+            "type": "string",
+            "enum": [
+              "too_broad",
+              "same_organ",
+              "finding",
+              "complication"
+            ]
+          }
+        },
+        "required": [
+          "source",
+          "class"
+        ],
+        "additionalProperties": false
+      },
+      "description": "The plan's recipe (#216): store it with the plan and send it on a refinePlan; never shown to the author."
+    },
     "changed": {
       "description": "After a refine in plan review: heading segment indices of the sections that changed.",
       "type": "array",
@@ -53,7 +91,7 @@
       }
     },
     "context": {
-      "description": "Opaque generation context (#272), on a plan-mode stop: send it back, with the possibly edited `plan`, to generate the case. Absent on a normal-mode plan: its case response carries the context.",
+      "description": "Opaque cache, on a plan-mode stop: send it back with the next call about this plan. Absent on a normal-mode plan.",
       "type": "string"
     }
   },
@@ -61,7 +99,8 @@
     "jobId",
     "mode",
     "language",
-    "plan"
+    "plan",
+    "recipe"
   ],
   "additionalProperties": false
 }

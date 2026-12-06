@@ -52,6 +52,7 @@ describe("CaseGenerationService — terminal events, no transport involved", () 
       createJobEventChannel()
     );
     const result = await service.generate({
+      action: "generate",
       diagnosis: "Influenza",
       generationFlags: [],
     });
@@ -78,6 +79,7 @@ describe("CaseGenerationService — terminal events, no transport involved", () 
       createJobEventChannel()
     );
     const result = await service.generate({
+      action: "generate",
       diagnosis: "Influenza",
       generationFlags: [],
     });
@@ -103,6 +105,7 @@ describe("CaseGenerationService — terminal events, no transport involved", () 
       createJobEventChannel()
     );
     const result = await service.generate({
+      action: "generate",
       diagnosis: "Influenza",
       generationFlags: [],
     });
@@ -144,6 +147,7 @@ describe("CaseGenerationService — generationFlags pass-through", () => {
     );
 
     const result = await service.generate({
+      action: "generate",
       diagnosis: "Influenza",
       generationFlags: ["procedures"],
     });
@@ -170,7 +174,11 @@ describe("CaseGenerationService — diagnosis resolution (#237)", () => {
       { icd }
     );
 
-    const result = await service.generate({ icd: "CA40", generationFlags: [] });
+    const result = await service.generate({
+      action: "generate",
+      icd: "CA40",
+      generationFlags: [],
+    });
 
     expect(result.status).toBe("done");
     expect(generateCase.mock.calls[0]?.[0]?.diagnosis).toEqual({
@@ -188,7 +196,11 @@ describe("CaseGenerationService — diagnosis resolution (#237)", () => {
       { icd }
     );
 
-    const result = await service.generate({ icd: "BA41", generationFlags: [] });
+    const result = await service.generate({
+      action: "generate",
+      icd: "BA41",
+      generationFlags: [],
+    });
 
     expect(result.error).toMatchObject({
       code: "INVALID_REQUEST_BODY",
@@ -204,7 +216,11 @@ describe("CaseGenerationService — diagnosis resolution (#237)", () => {
       createJobEventChannel()
     );
 
-    const result = await service.generate({ icd: "CA40", generationFlags: [] });
+    const result = await service.generate({
+      action: "generate",
+      icd: "CA40",
+      generationFlags: [],
+    });
 
     expect(result.error?.statusCode).toBe(400);
   });
@@ -225,6 +241,7 @@ describe("CaseGenerationService — language", () => {
     );
 
     const result = await service.generate({
+      action: "generate",
       diagnosis: "Influenza",
       generationFlags: [],
       language: "de",
@@ -256,6 +273,7 @@ describe("CaseGenerationService — job channel lifecycle", () => {
     );
 
     const pending = service.generate({
+      action: "generate",
       diagnosis: "Influenza",
       generationFlags: ["patient"],
       jobId: "job-sync-open",
@@ -284,6 +302,7 @@ describe("CaseGenerationService — job channel lifecycle", () => {
         bus,
         channel
       ).generate({
+        action: "generate",
         diagnosis: "Influenza",
         generationFlags: ["patient"],
         jobId,
@@ -302,7 +321,12 @@ describe("CaseGenerationService — job channel lifecycle", () => {
       fakeGraph(async () => minimalCase),
       bus,
       channel
-    ).generate({ icd: "XX00", generationFlags: ["patient"], jobId: "no-icd" });
+    ).generate({
+      action: "generate",
+      icd: "XX00",
+      generationFlags: ["patient"],
+      jobId: "no-icd",
+    });
 
     expect(completes["done"]).toMatchObject({ status: "done" });
     expect(completes["cancelled"]).toMatchObject({ status: "cancelled" });
@@ -331,6 +355,7 @@ describe("CaseGenerationService — job channel lifecycle", () => {
       createJobEventChannel()
     );
     const req = {
+      action: "generate" as const,
       diagnosis: "Influenza",
       generationFlags: ["patient" as const],
       jobId: "job-dup",
@@ -405,6 +430,7 @@ describe("CaseGenerationService — concurrency limit", () => {
     // with NATS-style jobs below, same limiter.
     const restJobs = ["r1", "r2", "r3"].map((jobId) =>
       service.generate({
+        action: "generate",
         diagnosis: jobId,
         generationFlags: ["patient"],
         jobId,
@@ -413,14 +439,17 @@ describe("CaseGenerationService — concurrency limit", () => {
     // NATS-style: reserve slot, hand to generate(). Chained, not awaited:
     // awaiting would block on a slot nothing has released yet.
     const natsJobs = ["n1", "n2"].map((jobId) =>
-      service
-        .reserveSlot()
-        .then((slot) =>
-          service.generate(
-            { diagnosis: jobId, generationFlags: ["patient"], jobId },
-            { slot }
-          )
+      service.reserveSlot().then((slot) =>
+        service.generate(
+          {
+            action: "generate",
+            diagnosis: jobId,
+            generationFlags: ["patient"],
+            jobId,
+          },
+          { slot }
         )
+      )
     );
 
     // Release progressively: wait for an in-flight call, free it, x5.
@@ -450,6 +479,7 @@ describe("CaseGenerationService — concurrency limit", () => {
     );
 
     const first = service.generate({
+      action: "generate",
       diagnosis: "first",
       generationFlags: ["patient"],
       jobId: "first",
@@ -458,6 +488,7 @@ describe("CaseGenerationService — concurrency limit", () => {
     await new Promise((resolve) => setTimeout(resolve, 5));
 
     const queued = service.generate({
+      action: "generate",
       diagnosis: "queued",
       generationFlags: ["patient"],
       jobId: "queued",
@@ -488,6 +519,7 @@ describe("CaseGenerationService — concurrency limit", () => {
     );
 
     const dup = {
+      action: "generate" as const,
       diagnosis: "dup",
       generationFlags: ["patient" as const],
       jobId: "dup",
@@ -503,6 +535,7 @@ describe("CaseGenerationService — concurrency limit", () => {
 
     // "dup" holds one of two slots; a leaked duplicate slot would queue "following" forever.
     const following = service.generate({
+      action: "generate",
       diagnosis: "following",
       generationFlags: ["patient"],
       jobId: "following",
@@ -527,6 +560,7 @@ describe("CaseGenerationService — concurrency limit", () => {
     expect(service.cancel("unknown")).toBe(false);
 
     await service.generate({
+      action: "generate",
       diagnosis: "done-job",
       generationFlags: ["patient"],
       jobId: "done-job",
@@ -556,6 +590,7 @@ describe("CaseGenerationService — start()", () => {
     );
 
     const started = service.start({
+      action: "generate",
       diagnosis: "Influenza",
       generationFlags: ["patient"],
       jobId: "job-start-sync",
@@ -586,6 +621,7 @@ describe("CaseGenerationService — start()", () => {
       createJobEventChannel()
     );
     const req = {
+      action: "generate" as const,
       diagnosis: "Influenza",
       generationFlags: ["patient" as const],
       jobId: "job-start-dup",
@@ -622,6 +658,7 @@ describe("CaseGenerationService — start()", () => {
       createJobEventChannel()
     );
     const req = {
+      action: "generate" as const,
       diagnosis: "Influenza",
       generationFlags: ["patient" as const],
       jobId: "job-start-vs-generate",
@@ -631,6 +668,7 @@ describe("CaseGenerationService — start()", () => {
     expect(started.accepted).toBe(true);
     const viaStart = started.accepted ? await started.result : started.result;
     const viaGenerate = await service.generate({
+      action: "generate",
       ...req,
       jobId: "job-start-vs-generate-2",
     });

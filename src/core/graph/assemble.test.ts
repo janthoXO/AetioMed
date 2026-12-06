@@ -413,7 +413,7 @@ describe("language routing reads ALS, never graph state", () => {
     /** Passed as an (unschemad) extra key on the invoke input — must be a no-op. */
     stateLanguage?: string;
     /** Translate-in edge input. Defaults to one instruction so German requests exercise translate-in. */
-    userInstructions?: Record<string, string>;
+    userInstructions?: string;
   }): Promise<string[]> {
     const bus = new EventBus();
     const started: string[] = [];
@@ -427,9 +427,7 @@ describe("language routing reads ALS, never graph state", () => {
         try {
           await graph.invoke({
             diagnosis: { name: "Influenza" },
-            userInstructions: opts.userInstructions ?? {
-              general: "Mach es einfach.",
-            },
+            userInstructions: opts.userInstructions ?? "Mach es einfach.",
             generationFlags: ["patient"],
             difficulty: "medium",
             // Excess key: `PlanStateSchema` has no `language` field; input filtering must drop it silently,

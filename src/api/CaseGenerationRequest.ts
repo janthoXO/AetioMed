@@ -12,6 +12,7 @@ import { PatientSchema } from "@/core/graph/shared/domain/Patient.js";
 import { LLMConfigSchema } from "@/core/graph/shared/domain/LLMConfig.js";
 import { JobIdSchema } from "./JobId.js";
 import { RunModeSchema } from "@/core/graph/shared/domain/RunMode.js";
+import { RecipeSchema } from "@/core/graph/02-plan/02-outline/recipe.js";
 import {
   isCanonicalShape,
   OutlineSegmentsSchema,
@@ -70,13 +71,10 @@ const procedure = z.union([z.string(), index]);
 
 /**
  * What to regenerate (#272), an array built and never parsed (a category
- * may contain any character). Outline: whole, or one section by the index
- * of its fixed heading segment in the plan. Field, unit (anamnesis category
- * as in the case, procedure `code` or `order`), part (index in the unit's parts).
+ * may contain any character): field, unit (anamnesis category as in the
+ * case, procedure `code` or `order`), part (index in the unit's parts).
  */
 export const CasePathSchema = z.union([
-  z.tuple([z.literal("outline")]),
-  z.tuple([z.literal("outline"), index]),
   z.tuple([GenerationFlagSchema]),
   z.tuple([z.literal("chiefComplaint"), index]),
   z.tuple([z.literal("anamnesis"), z.string()]),
@@ -85,17 +83,17 @@ export const CasePathSchema = z.union([
   z.tuple([z.literal("procedures"), procedure, index]),
 ]);
 
-export const RegenerateSchema = z.object({
-  path: CasePathSchema,
-  instruction: z
-    .string()
-    .min(1)
-    .max(4_000)
-    .optional()
-    .describe(
-      "Refine: what to change, in the request language. Absent: reroll, same inputs again."
-    ),
-});
+const instruction = z
+  .string()
+  .trim()
+  .min(1)
+  .max(4_000)
+  .optional()
+  .describe(
+    "Refine: what to change, in the request language. Absent: reroll, an alternative from the same inputs."
+  );
+
+export const RegenerateSchema = z.object({ path: CasePathSchema, instruction });
 export type Regenerate = z.infer<typeof RegenerateSchema>;
 
 /** A part as the case holds it now: its MIME and its `alt` (request language). */
@@ -104,11 +102,10 @@ const CurrentPartsSchema = z
   .min(1);
 
 /**
- * The case as it is now (#272), text only: manual edits and accepted
- * regenerations the static context cannot know. Wins over the plan's
- * sections wherever present; holds exactly the fields the client locks.
+ * What a refine rewrites, text only: the units under the regenerated paths,
+ * as the client holds them (proposal or saved case).
  */
-export const CurrentCaseSchema = z.object({
+export const TargetSchema = z.object({
   patient: PatientSchema.optional(),
   chiefComplaint: CurrentPartsSchema.optional(),
   anamnesis: z
@@ -126,56 +123,43 @@ export const CurrentCaseSchema = z.object({
     )
     .optional(),
 });
-export type CurrentCase = z.infer<typeof CurrentCaseSchema>;
+export type Target = z.infer<typeof TargetSchema>;
 
-/** LLM rules shared by both shapes. */
-function withLlmRules<T extends z.ZodType<{ llmConfig?: unknown }>>(
-  schema: T,
-  config: Config
-) {
-  return schema
-    .refine((data) => !(data.llmConfig && config.llm), {
-      message: "LLM config is not allowed when a global LLM is configured",
-      path: ["llmConfig"],
-    })
-    .refine((data) => data.llmConfig || config.llm, {
-      message: "LLM config is required when no global LLM is configured",
-      path: ["llmConfig"],
-    });
-}
+/**
+ * Everything a field planner reads besides its target, one text per case
+ * field: whatever the client has (a proposal's value, a plan section, the
+ * saved field). Absent is empty: no context. Each planner reads only its own
+ * and Patient; the result planner `procedures` (#215).
+ */
+export const SectionsSchema = z.object({
+  patient: z.string().optional(),
+  chiefComplaint: z.string().optional(),
+  anamnesis: z.string().optional(),
+  procedures: z.string().optional(),
+});
 
-function makeShapes(config: Config, icd: boolean) {
-  const { jobId, language, difficulty, llmConfig, ...firstOnly } =
-    sharedFields(config);
-  const firstCall = withLlmRules(
-    z
-      .object({
-        jobId,
-        language,
-        difficulty,
-        llmConfig,
-        ...firstOnly,
-        userInstructions: UserInstructionsSchema.optional().describe(
-          "Additional context for case generation. Absorbed into the plan."
-        ),
-        mode: RunModeSchema.default("normal").describe(
-          "'normal' generates the case end to end. 'plan' stops once the " +
-            "plan exists and returns it in the request language; send its " +
-            "`context` back (with the possibly edited `plan`) to generate " +
-            "the case from it. Defaults to 'normal'."
-        ),
-        // `never`, not absent: lenient objects drop unknown keys, so without
-        // it a continuation would parse here, lose its context and re-plan.
-        context: z
-          .never()
-          .optional()
-          .describe(
-            "Not allowed on a first call: a body with `context` is a continuation."
-          ),
-        plan: z
-          .never()
-          .optional()
-          .describe("Only on a continuation, next to its `context`."),
+const planSchema = OutlineSegmentsSchema.refine(isCanonicalShape, {
+  message:
+    "A plan must alternate editable and fixed segments, starting and ending with an editable one",
+});
+
+/** LLM and diagnosis rules shared by every action. */
+function withRules<
+  T extends z.ZodType<{
+    llmConfig?: unknown;
+    icd?: unknown;
+    diagnosis?: unknown;
+  }>,
+>(schema: T, config: Config, icd: boolean) {
+  return (
+    schema
+      .refine((data) => !(data.llmConfig && config.llm), {
+        message: "LLM config is not allowed when a global LLM is configured",
+        path: ["llmConfig"],
+      })
+      .refine((data) => data.llmConfig || config.llm, {
+        message: "LLM config is required when no global LLM is configured",
+        path: ["llmConfig"],
       })
       // ICD configured: a code alone resolves. Without ICD only a name does (#238).
       .refine((data) => (icd && data.icd) || data.diagnosis, {
@@ -183,71 +167,90 @@ function makeShapes(config: Config, icd: boolean) {
           ? "Either 'icd' or 'diagnosis' must be provided"
           : "'diagnosis' is required: no ICD API is configured to resolve 'icd'",
         path: icd ? ["icd"] : ["diagnosis"],
-      }),
-    config
-  );
-  // Lenient: first-call fields sent with a context are dropped, never read:
-  // the context carries the diagnosis, flags and the plan (#272).
-  const continuation = withLlmRules(
-    z.object({
-      jobId,
-      language,
-      difficulty: difficulty.describe(
-        "Not kept in `context`: send it on every call (default 'medium')."
-      ),
-      llmConfig,
-      context: z
-        .string()
-        .min(1)
-        .describe(
-          "Opaque generation context from the previous response, sent back " +
-            "unchanged. Never read or built by a client."
-        ),
-      plan: OutlineSegmentsSchema.refine(isCanonicalShape, {
-        message:
-          "A plan must alternate editable and fixed segments, starting and ending with an editable one",
       })
-        .optional()
-        .describe(
-          "Plan-mode review: the plan as returned, possibly edited. Fixed " +
-            "segments must be unchanged. Absent: the context's plan is used."
-        ),
+  );
+}
+
+function makeActions(config: Config) {
+  const { generationFlags, ...shared } = sharedFields(config);
+  const base = {
+    ...shared,
+    context: z
+      .string()
+      .optional()
+      .describe(
+        "Opaque cache from an earlier response, sent back unread. Optional: " +
+          "without it (or with a stale one) the call only does more work."
+      ),
+  };
+  return z.discriminatedUnion("action", [
+    z.object({
+      ...base,
+      action: z.literal("generate"),
+      generationFlags,
+      userInstructions: UserInstructionsSchema.optional(),
+      mode: RunModeSchema.default("normal").describe(
+        "'normal' generates the case end to end. 'plan' stops once the " +
+          "plan exists and returns it in the request language for review."
+      ),
+    }),
+    z.object({
+      ...base,
+      action: z.literal("acceptPlan"),
+      generationFlags,
+      plan: planSchema.describe(
+        "The plan to generate the case from, as returned, possibly edited. Fixed segments unchanged."
+      ),
+    }),
+    z.object({
+      ...base,
+      action: z.literal("refinePlan"),
+      plan: planSchema.describe("The plan as the reviewer has it now."),
+      section: index.describe(
+        "The section to refine: index of its fixed heading segment."
+      ),
+      instruction,
+      userInstructions: UserInstructionsSchema.optional().describe(
+        "The generate call's instructions: the refine keeps their intent."
+      ),
+      recipe: RecipeSchema.optional().describe(
+        "The plan's recipe as returned with it: the judge holds the refine to it. Absent: not checked."
+      ),
+    }),
+    z.object({
+      ...base,
+      action: z.literal("refineField"),
       regenerate: z
         .array(RegenerateSchema)
         .min(1)
         .max(20)
-        .optional()
-        .describe(
-          "Regenerate parts of the case or plan; entries run concurrently. " +
-            "Absent: generate the case from the plan."
-        ),
-      current: CurrentCaseSchema.optional().describe(
-        "Regenerate on a case: the case as it is now. Required for a refine, and for any unit or part path."
+        .describe("Paths to regenerate; entries run concurrently."),
+      target: TargetSchema.optional().describe(
+        "The units under the paths as they are now. Required for a refine and " +
+          "for any unit or part path; a field path without instruction and " +
+          "without target is generated from its own section."
       ),
+      sections: SectionsSchema.default({}),
     }),
-    config
-  );
-  return { firstCall, continuation };
+  ]);
 }
 
 /**
- * First call or continuation. Exclusive by `context` (`never` on the first
- * call, required on the continuation), so a plain union picks the right one. A body
- * matching neither fails with one `invalid_union` issue, both branches' reasons
- * nested in it. Parser for both transports and the exported contract.
+ * One schema for every action, discriminated by `action`. Parser for both
+ * transports and the exported contract.
  */
 export function makeCaseGenerationRequestSchema(
   config: Config,
   { icd }: { icd: boolean }
 ) {
-  const { firstCall, continuation } = makeShapes(config, icd);
-  return z.union([firstCall, continuation]);
+  return withRules(makeActions(config), config, icd);
 }
 
 export type CaseGenerationRequestSchema = ReturnType<
   typeof makeCaseGenerationRequestSchema
 >;
-type Shapes = ReturnType<typeof makeShapes>;
-export type FirstCallRequest = z.output<Shapes["firstCall"]>;
-export type ContinuationRequest = z.output<Shapes["continuation"]>;
-export type CaseGenerationRequest = FirstCallRequest | ContinuationRequest;
+export type CaseGenerationRequest = z.output<ReturnType<typeof makeActions>>;
+export type RequestOf<A extends CaseGenerationRequest["action"]> = Extract<
+  CaseGenerationRequest,
+  { action: A }
+>;

@@ -179,6 +179,7 @@ async function startApp(
 
 function requestBody(overrides: Record<string, unknown> = {}): string {
   return JSON.stringify({
+    action: "generate",
     diagnosis: "Influenza",
     generationFlags: ["patient"],
     ...overrides,
@@ -805,7 +806,8 @@ describe("plan mode — a stateless call stops at its plan", () => {
         "Content-Type": "application/json",
         Accept: "application/json",
       },
-      body: planRequestBody({
+      body: requestBody({
+        action: "acceptPlan",
         jobId: "job-plan-malformed",
         plan: [
           { fixed: true, text: "## General" },

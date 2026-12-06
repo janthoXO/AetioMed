@@ -37,6 +37,8 @@ export async function refineOutline(
     diagnosis: Diagnosis;
     difficulty: Difficulty;
     recipe: Recipe;
+    /** The generate call's instructions, kept in intent. */
+    userInstructions?: string | undefined;
     /** What the request is about, e.g. "the whole outline", "procedure 'Chest X-ray', part 1". */
     target: string;
     request: string;
@@ -134,6 +136,7 @@ export async function refineOutline(
       rubric(input.recipe, input.diagnosis)
     ),
     section("Outline", joinOutline(input.plan)),
+    section("The author's original instructions", input.userInstructions),
     section("Target", input.target),
     section("Request", input.request)
   );

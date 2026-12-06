@@ -1,5 +1,5 @@
 meta {
-  name: Generate Case (Continue Plan)
+  name: Generate Case (Accept Plan)
   type: http
   seq: 14
 }
@@ -11,17 +11,23 @@ post {
 }
 
 body:json {
-  // Same jobId as "Generate Case (Plan Mode)" is fine (one reuse after a
-  // plan-mode stop), a fresh one too. `context` is the opaque blob that call
-  // returned, sent back unchanged: it carries the diagnosis, flags and the
-  // plan, so none of those are resent (#272). `plan` is optional: the
-  // returned plan, verbatim or with only its editable segments changed
-  // (fixed segments and the segment count must stay untouched); absent, the
-  // context's plan is used. Generates the case from it.
+  // Generate the case from a reviewed plan. Same jobId as the plan-mode call
+  // is fine (one reuse after a plan-mode stop), a fresh one too. `plan` is
+  // the returned plan, verbatim or with only its editable segments changed
+  // (fixed segments and the segment count stay untouched). `context` is an
+  // optional cache: without it every non-empty segment is translated back.
   {
+    "action": "acceptPlan",
     "jobId": "{{jobId}}",
+    "diagnosis": "diabetes",
     "language": "de",
     "context": "{{context}}",
+    "generationFlags": [
+      "patient",
+      "chiefComplaint",
+      "anamnesis",
+      "procedures"
+    ],
     "plan": [
       { "fixed": false, "text": "" },
       { "fixed": true, "text": "## Allgemein\n\n…" },

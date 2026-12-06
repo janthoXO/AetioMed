@@ -66,16 +66,6 @@ export function renderForPrompt(value: unknown): string {
   return stringifyYaml(value, { lineWidth: 0 }).trimEnd();
 }
 
-/** User instructions as `key: value` lines; undefined when empty. */
-export function renderUserInstructions(
-  userInstructions: Partial<Record<string, string>> | undefined
-): string | undefined {
-  if (!userInstructions) return undefined;
-  const entries = Object.entries(userInstructions).filter(([, v]) => !!v);
-  if (entries.length === 0) return undefined;
-  return entries.map(([key, value]) => `${key}: ${value}`).join("\n");
-}
-
 // ─── Schema rendering ─────────────────────────────────────────────────────────
 
 /**

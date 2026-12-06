@@ -155,6 +155,7 @@ describe("labels.router — end-to-end over real HTTP", () => {
 
     // `service.generate` opens the channel before its first await.
     const p = service.generate({
+      action: "generate",
       diagnosis: "Influenza",
       generationFlags: ["patient"],
       jobId: "job-e2e",
@@ -226,6 +227,7 @@ describe("labels.router — end-to-end over real HTTP", () => {
     const port = (server!.address() as AddressInfo).port;
 
     const p = service.generate({
+      action: "generate",
       diagnosis: "Influenza",
       generationFlags: ["patient"],
       jobId: "job-plan-labels",
@@ -262,6 +264,7 @@ describe("labels.router — end-to-end over real HTTP", () => {
     const port = (server!.address() as AddressInfo).port;
 
     const p = service.generate({
+      action: "generate",
       diagnosis: "Influenza",
       generationFlags: ["patient"],
       jobId: "job-e2e-2",
@@ -337,6 +340,7 @@ describe("labels.router — end-to-end over real HTTP", () => {
 
     release();
     await service.generate({
+      action: "generate",
       diagnosis: "Influenza",
       generationFlags: ["patient"],
       jobId: "job-term",

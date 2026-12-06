@@ -20,6 +20,8 @@ export type PlanFacts = {
   diagnosis: Diagnosis;
   difficulty: Difficulty;
   recipe: Recipe;
+  /** The generate call's instructions: a refine keeps their intent. */
+  userInstructions?: string | undefined;
 };
 
 /** `plan` with `sections` (new bodies by heading index) applied, General re-frozen (#221). */

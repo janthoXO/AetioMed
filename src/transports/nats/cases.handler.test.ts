@@ -29,7 +29,7 @@ import { planAndRenderFrom } from "@/testing/graphFakes.js";
 
 function fakeMsg(payload: unknown, deliveryCount = 1): JsMsg {
   return {
-    json: () => payload,
+    json: () => ({ action: "generate", ...(payload as object) }),
     ack: vi.fn(),
     nak: vi.fn(),
     term: vi.fn(),
@@ -133,6 +133,7 @@ describe("consumeCaseGenerateMessage", () => {
         mode: "normal",
         language: "en",
         plan: [{ fixed: false, text: "Chest pain." }],
+        recipe: [],
       });
       return { jobId: "job-plan", status: "done", case: {} };
     });
@@ -152,6 +153,7 @@ describe("consumeCaseGenerateMessage", () => {
         status: "planned",
         language: "en",
         plan: [{ fixed: false, text: "Chest pain." }],
+        recipe: [],
       })
     );
     const service = fakeService(generate);

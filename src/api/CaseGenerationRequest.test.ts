@@ -8,72 +8,109 @@ const schema = makeCaseGenerationRequestSchema(
   { icd: false }
 );
 
-/** Issues nested in a failed union, flattened: `{ path, message }` per branch issue. */
-function nestedIssues(body: unknown) {
-  const r = schema.safeParse(body);
-  expect(r.success).toBe(false);
-  return (r.error?.issues ?? []).flatMap((issue) =>
-    issue.code === "invalid_union"
-      ? issue.errors.flat().map((i) => ({ path: i.path, message: i.message }))
-      : [{ path: issue.path, message: issue.message }]
-  );
-}
-
-describe("CaseGenerationRequestSchema — first call vs continuation", () => {
+describe("CaseGenerationRequestSchema — actions", () => {
   const plan = [
     { fixed: false, text: "" },
     { fixed: true, text: "## General" },
     { fixed: false, text: "" },
   ];
 
-  it("first call defaults language to en and mode to normal", () => {
-    const r = schema.parse({ diagnosis: "Influenza" });
+  it("generate defaults language to en and mode to normal", () => {
+    const r = schema.parse({ action: "generate", diagnosis: "Influenza" });
     expect(r.language).toBe("en");
-    expect(r.mode).toBe("normal");
+    expect(r).toMatchObject({ mode: "normal" });
   });
 
-  it("a plan without a context never parses as a first call", () => {
-    const issues = nestedIssues({ diagnosis: "Influenza", plan });
-    expect(issues.some((i) => i.path[0] === "context")).toBe(true);
-  });
-
-  it("a continuation drops first-call fields: context carries them (#272)", () => {
-    const r = schema.parse({
-      context: "blob",
-      plan,
-      diagnosis: "Influenza",
-      mode: "plan",
-      userInstructions: { general: "x" },
-    });
-    expect(r).toMatchObject({ context: "blob", plan, language: "en" });
-    for (const key of ["diagnosis", "mode", "userInstructions"]) {
-      expect(key in r).toBe(false);
-    }
-  });
-
-  it("a non-canonical plan fails with the canonical-shape message", () => {
-    const issues = nestedIssues({
-      context: "blob",
-      plan: [{ fixed: true, text: "## General" }],
-    });
+  it("a body without a known action is rejected", () => {
+    expect(schema.safeParse({ diagnosis: "Influenza" }).success).toBe(false);
     expect(
-      issues.some(
-        (i) =>
-          i.path[0] === "plan" && i.message.startsWith("A plan must alternate")
-      )
+      schema.safeParse({ action: "continue", diagnosis: "Influenza" }).success
+    ).toBe(false);
+  });
+
+  it("userInstructions is one string", () => {
+    const ok = { action: "generate", diagnosis: "Influenza" };
+    expect(schema.safeParse({ ...ok, userInstructions: "x" }).success).toBe(
+      true
+    );
+    expect(
+      schema.safeParse({ ...ok, userInstructions: { general: "x" } }).success
+    ).toBe(false);
+  });
+
+  it("acceptPlan and refinePlan need a plan; every action needs a diagnosis (#238)", () => {
+    expect(
+      schema.safeParse({ action: "acceptPlan", diagnosis: "Influenza" }).success
+    ).toBe(false);
+    expect(
+      schema.safeParse({ action: "acceptPlan", diagnosis: "Influenza", plan })
+        .success
+    ).toBe(true);
+    expect(schema.safeParse({ action: "acceptPlan", plan }).success).toBe(
+      false
+    );
+    expect(
+      schema.safeParse({
+        action: "refinePlan",
+        diagnosis: "Influenza",
+        plan,
+        section: 1,
+        instruction: "x",
+        recipe: [],
+      }).success
     ).toBe(true);
   });
 
-  it("contract: first call forbids context and plan, continuation requires context", () => {
+  it("a non-canonical plan fails with the canonical-shape message", () => {
+    const r = schema.safeParse({
+      action: "acceptPlan",
+      diagnosis: "Influenza",
+      plan: [{ fixed: true, text: "## General" }],
+    });
+    expect(r.success).toBe(false);
+    expect(
+      r.error?.issues.some((i) => i.message.startsWith("A plan must alternate"))
+    ).toBe(true);
+  });
+
+  it("refineField: sections default to empty, target is optional, outline paths are gone", () => {
+    const r = schema.parse({
+      action: "refineField",
+      diagnosis: "Influenza",
+      regenerate: [{ path: ["chiefComplaint"] }],
+    });
+    expect(r).toMatchObject({ sections: {} });
+    expect("target" in r && r.target).toBeFalsy();
+    expect(
+      schema.safeParse({
+        action: "refineField",
+        diagnosis: "Influenza",
+        regenerate: [{ path: ["outline"] }],
+      }).success
+    ).toBe(false);
+  });
+
+  it("context is optional on every action and passes through unread", () => {
+    const r = schema.parse({
+      action: "generate",
+      diagnosis: "Influenza",
+      context: "garbage",
+    });
+    expect(r.context).toBe("garbage");
+  });
+
+  it("contract: one branch per action", () => {
     const json = z.toJSONSchema(schema, { io: "input" }) as {
-      anyOf: { properties: Record<string, unknown>; required?: string[] }[];
+      oneOf?: { properties: { action: { const: string } } }[];
+      anyOf?: { properties: { action: { const: string } } }[];
     };
-    expect(json.anyOf).toHaveLength(2);
-    const [first, cont] = json.anyOf;
-    expect(first?.properties.context).toMatchObject({ not: {} });
-    expect(first?.properties.plan).toMatchObject({ not: {} });
-    expect(cont?.properties).not.toHaveProperty("diagnosis");
-    expect(cont?.required).toEqual(["context"]);
+    const branches = json.oneOf ?? json.anyOf!;
+    expect(branches.map((b) => b.properties.action.const)).toEqual([
+      "generate",
+      "acceptPlan",
+      "refinePlan",
+      "refineField",
+    ]);
   });
 });
 
@@ -81,6 +118,7 @@ describe("CaseGenerationRequestSchema — generationFlags", () => {
   it("rejects an explicit empty array", () => {
     // `.min(1)` must reject `[]` at API boundary: 400, not 500 from graph.
     const result = schema.safeParse({
+      action: "generate",
       diagnosis: "Influenza",
       generationFlags: [],
     });
@@ -89,7 +127,10 @@ describe("CaseGenerationRequestSchema — generationFlags", () => {
   });
 
   it("defaults to all four fields when omitted", () => {
-    const result = schema.parse({ diagnosis: "Influenza" });
+    const result = schema.parse({
+      action: "generate",
+      diagnosis: "Influenza",
+    });
 
     expect(result.generationFlags).toEqual([
       "patient",
@@ -101,6 +142,7 @@ describe("CaseGenerationRequestSchema — generationFlags", () => {
 
   it("accepts a procedures-only request — the service expands it internally", () => {
     const result = schema.parse({
+      action: "generate",
       diagnosis: "Influenza",
       generationFlags: ["procedures"],
     });
@@ -121,6 +163,7 @@ describe("CaseGenerationRequestSchema — language", () => {
     );
 
     const result = configuredSchema.safeParse({
+      action: "generate",
       diagnosis: "Influenza",
       language: "fr",
     });
@@ -131,6 +174,7 @@ describe("CaseGenerationRequestSchema — language", () => {
   it("rejects a language outside the deployment's configured LANGUAGES as a validation (400-worthy) failure, not a 500", () => {
     // Default LANGUAGES is en,de — es is not configured.
     const result = schema.safeParse({
+      action: "generate",
       diagnosis: "Influenza",
       language: "es",
     });
@@ -140,6 +184,7 @@ describe("CaseGenerationRequestSchema — language", () => {
 
   it("rejects a language name: the wire value is a code", () => {
     const result = schema.safeParse({
+      action: "generate",
       diagnosis: "Influenza",
       language: "German",
     });
@@ -158,16 +203,29 @@ describe("CaseGenerationRequestSchema — diagnosis by ICD config (#238)", () =>
   });
 
   it("ICD on: icd alone or a name alone is enough, neither is a 400", () => {
-    expect(withIcd.safeParse({ icd: "CA40" }).success).toBe(true);
-    expect(withIcd.safeParse({ diagnosis: "Pneumonia" }).success).toBe(true);
-    expect(withIcd.safeParse({}).success).toBe(false);
+    expect(withIcd.safeParse({ action: "generate", icd: "CA40" }).success).toBe(
+      true
+    );
+    expect(
+      withIcd.safeParse({ action: "generate", diagnosis: "Pneumonia" }).success
+    ).toBe(true);
+    expect(withIcd.safeParse({ action: "generate" }).success).toBe(false);
   });
 
   it("ICD off: a name is required, icd only rides along", () => {
-    expect(withoutIcd.safeParse({ icd: "CA40" }).success).toBe(false);
-    expect(withoutIcd.safeParse({ diagnosis: "Pneumonia" }).success).toBe(true);
     expect(
-      withoutIcd.safeParse({ diagnosis: "Pneumonia", icd: "CA40" }).success
+      withoutIcd.safeParse({ action: "generate", icd: "CA40" }).success
+    ).toBe(false);
+    expect(
+      withoutIcd.safeParse({ action: "generate", diagnosis: "Pneumonia" })
+        .success
+    ).toBe(true);
+    expect(
+      withoutIcd.safeParse({
+        action: "generate",
+        diagnosis: "Pneumonia",
+        icd: "CA40",
+      }).success
     ).toBe(true);
   });
 });

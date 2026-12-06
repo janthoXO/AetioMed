@@ -1,9 +1,7 @@
-import type { CurrentCase, Regenerate } from "@/api/index.js";
+import type { Regenerate, Target } from "@/api/index.js";
 import type { Case } from "@/core/graph/shared/domain/Case.js";
-import {
-  altOf,
-  type ContentPart,
-} from "@/core/graph/shared/domain/ContentPart.js";
+import type { ContentPart } from "@/core/graph/shared/domain/ContentPart.js";
+import type { Diagnosis } from "@/core/graph/shared/domain/Diagnosis.js";
 import type { Difficulty } from "@/core/graph/shared/domain/Difficulty.js";
 import type { GenerationFlag } from "@/core/graph/shared/domain/GenerationFlags.js";
 import type { Patient } from "@/core/graph/shared/domain/Patient.js";
@@ -11,17 +9,14 @@ import {
   leaves,
   type ProcedureRef,
 } from "@/core/graph/shared/domain/ProcedureTree.js";
-import {
-  outlineSections,
-  type OutlineSections,
-} from "@/core/graph/shared/outline/segments.js";
+import type { OutlineSections } from "@/core/graph/shared/outline/segments.js";
 import { revisionSection } from "@/core/graph/shared/prompt/prompt.js";
 import { retry } from "@/core/graph/shared/prompt/retry.js";
 import { requestLanguage } from "@/core/graph/shared/prompt/prompt.js";
 import type { GraphAppContext } from "./graph/appContext.js";
 import { AppError } from "./graph/errors/AppError.js";
 import type { UnitKey } from "./graph/reroll.js";
-import type { CasePath, GenerationContext } from "./generationContext.js";
+import type { CasePath } from "./generationContext.js";
 
 /**
  * One regenerated piece of a case: the new value at `path` (domain shape;
@@ -59,7 +54,7 @@ const MODALITY_FIELD = {
 } as const;
 
 type PartsField = keyof typeof MODALITY_FIELD;
-type CurrentParts = NonNullable<CurrentCase["chiefComplaint"]>;
+type CurrentParts = NonNullable<Target["chiefComplaint"]>;
 
 /** A reroll is a refine asking for this. */
 const ALTERNATIVE =
@@ -69,56 +64,44 @@ function patientText(p: Patient): string {
   return `Name: ${p.name}\nAge: ${p.age}\nGender: ${p.gender}\nHeight: ${p.height} cm\nWeight: ${p.weight} kg`;
 }
 
-/**
- * The plan's sections with the current case written over them: the case is
- * the truth, the plan only fills what it lacks (as `altOf` in `renderCase`).
- * `skip`: a field regenerated from the plan reads its own section.
- */
-export function sectionsOf(
-  plan: GenerationContext["plan"],
-  current: CurrentCase | undefined,
-  skip?: GenerationFlag
-): OutlineSections {
-  const s = outlineSections(plan);
-  const use = (field: GenerationFlag) => field !== skip && current?.[field];
-  return {
-    ...s,
-    ...(use("patient") && { patient: patientText(current!.patient!) }),
-    ...(use("chiefComplaint") && {
-      chiefComplaint: altOf(current!.chiefComplaint!),
-    }),
-    ...(use("anamnesis") && {
-      anamnesis: current!
-        .anamnesis!.map((a) => `### ${a.category}\n\n${altOf(a.parts)}`)
-        .join("\n\n"),
-    }),
-  };
-}
+/** What a refine reads besides its target (#215): the client's text per field, absent = empty. */
+export type RefineInputs = {
+  diagnosis: Diagnosis;
+  sections: OutlineSections;
+  target: Target | undefined;
+  difficulty: Difficulty | undefined;
+};
 
 /**
- * The regenerate core (#272). One entry, run against the current case:
- * - field, no instruction: the case graph narrowed to the field, from the
- *   plan ("regenerate from plan"); every other field reads the current case;
- * - patient refine: the patient generator with the current patient;
- * - any other refine, and every unit or part path: the unit's planner with
- *   its current parts and the request ({@link regenerateUnit}).
+ * The regenerate core (#272). One entry, against the client's target and
+ * sections:
+ * - field, no instruction, no target: the case graph narrowed to the field,
+ *   from its own section;
+ * - patient refine: the patient generator with the target patient;
+ * - any other entry: the unit's planner with its target parts and the
+ *   request ({@link regenerateUnit}); a reroll asks for an alternative.
  */
 export async function regenerateEntry(
   graph: GraphAppContext,
-  context: GenerationContext,
-  entry: Regenerate,
-  current: CurrentCase | undefined,
-  difficulty: Difficulty | undefined
+  inputs: RefineInputs,
+  entry: Regenerate
 ): Promise<CasePiece[]> {
+  const { diagnosis, sections, target, difficulty } = inputs;
   const path = entry.path as CasePath;
   const head = path[0] as GenerationFlag;
 
-  if (path.length === 1 && entry.instruction === undefined) {
+  if (
+    path.length === 1 &&
+    entry.instruction === undefined &&
+    target?.[head] === undefined
+  ) {
+    if (!sections[head])
+      throw new InvalidPathError(path, `no target and no \`sections.${head}\``);
     const c = await graph.renderCase({
-      diagnosis: context.diagnosis,
+      diagnosis,
       generationFlags: [head],
       difficulty,
-      outlineSections: sectionsOf(context.plan, current, head),
+      outlineSections: sections,
     });
     if (c[head] === undefined)
       throw new InvalidPathError(path, "not generated");
@@ -126,11 +109,11 @@ export async function regenerateEntry(
   }
 
   if (head === "patient") {
-    if (!current?.patient)
-      throw new InvalidPathError(path, "a refine needs `current.patient`");
+    if (!target?.patient)
+      throw new InvalidPathError(path, "needs `target.patient`");
     const patient = await graph.rerolls.patient(
-      outlineSections(context.plan).patient,
-      `Current patient:\n${patientText(current.patient)}\n\nThe case author asks: ${entry.instruction}`
+      sections.patient,
+      `Current patient:\n${patientText(target.patient)}\n\nThe case author asks: ${entry.instruction ?? ALTERNATIVE}`
     );
     return [{ path, value: patient }];
   }
@@ -142,26 +125,25 @@ export async function regenerateEntry(
     return [
       await regenerateUnit(
         graph,
-        context,
-        current,
+        inputs,
         path.slice(0, unitDepth),
         instruction,
         path[unitDepth] as number
       ),
     ];
   if (path.length === unitDepth)
-    return [await regenerateUnit(graph, context, current, path, instruction)];
+    return [await regenerateUnit(graph, inputs, path, instruction)];
 
-  // Field refine: every unit the case has now.
+  // Field refine: every unit of the target.
   const units =
     head === "anamnesis"
-      ? (current?.anamnesis ?? []).map((a) => [head, a.category])
-      : (current?.procedures ?? []).map((p) => [head, p.code]);
+      ? (target?.anamnesis ?? []).map((a) => [head, a.category])
+      : (target?.procedures ?? []).map((p) => [head, p.code]);
   if (units.length === 0)
-    throw new InvalidPathError(path, `a refine needs \`current.${head}\``);
+    throw new InvalidPathError(path, `needs \`target.${head}\``);
   return Promise.all(
     units.map((unitPath) =>
-      regenerateUnit(graph, context, current, unitPath, instruction)
+      regenerateUnit(graph, inputs, unitPath, instruction)
     )
   );
 }
@@ -169,12 +151,12 @@ export async function regenerateEntry(
 /** A unit's English plan key and its current parts. */
 function unitOf(
   graph: GraphAppContext,
-  current: CurrentCase | undefined,
+  current: Target | undefined,
   unitPath: CasePath
 ): { key: UnitKey; parts: CurrentParts } {
   const [head, id] = unitPath as [PartsField, string | number | undefined];
   const missing = () =>
-    new InvalidPathError(unitPath, "not in `current`: send the unit's parts");
+    new InvalidPathError(unitPath, "not in `target`: send the unit's parts");
   if (head === "chiefComplaint") {
     if (!current?.chiefComplaint) throw missing();
     return { key: { field: "chiefComplaint" }, parts: current.chiefComplaint };
@@ -241,19 +223,18 @@ function procedureRef(
  */
 async function regenerateUnit(
   graph: GraphAppContext,
-  context: GenerationContext,
-  current: CurrentCase | undefined,
+  inputs: RefineInputs,
   unitPath: CasePath,
   instruction: string,
   focus?: number
 ): Promise<CasePiece> {
-  const { key, parts } = unitOf(graph, current, unitPath);
+  const { key, parts } = unitOf(graph, inputs.target, unitPath);
   const field = MODALITY_FIELD[unitPath[0] as PartsField];
   const { rerolls } = graph;
   const plan = (rejected?: string) =>
     rerolls.planUnit(key, {
-      diagnosis: context.diagnosis,
-      outlineSections: sectionsOf(context.plan, current),
+      diagnosis: inputs.diagnosis,
+      outlineSections: inputs.sections,
       revision: revisionSection({
         instruction,
         current: parts,

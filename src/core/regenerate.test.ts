@@ -1,4 +1,4 @@
-// Regenerate (#272): graph faked at renderCase / rerolls / refiner; checks
+// refineField (#272): graph faked at renderCase / rerolls; checks
 // what each path depth runs and how the code holds the result to the path.
 import { describe, expect, it, vi } from "vitest";
 import { EventBus } from "@/core/event-bus.js";
@@ -7,25 +7,7 @@ import { createJobEventChannel } from "@/core/jobEvents/index.js";
 import type { GraphAppContext } from "@/core/graph/appContext.js";
 import type { CaseGenerationRequest } from "@/api/index.js";
 import { encodeText } from "@/core/graph/shared/domain/ContentPart.js";
-import {
-  outlineSections,
-  type OutlineSegments,
-} from "@/core/graph/shared/outline/segments.js";
-import { applySections, type PlanFacts } from "./graph/refine.js";
-
-const OUTLINE: OutlineSegments = [
-  { fixed: false, text: "" },
-  { fixed: true, text: "## General" },
-  { fixed: false, text: "" },
-  { fixed: true, text: "## Patient" },
-  { fixed: false, text: "58, male." },
-  { fixed: true, text: "## Chief complaint" },
-  { fixed: false, text: "Sharp pain." },
-  { fixed: true, text: "## Anamnesis" },
-  { fixed: false, text: "None." },
-  { fixed: true, text: "## Procedures" },
-  { fixed: false, text: "ECG." },
-];
+import { decodeContext } from "@/core/generationContext.js";
 
 type Planned = { provider: string; input: unknown; alt: string }[];
 const MIME: Record<string, string> = {
@@ -78,19 +60,7 @@ function fake() {
   const renderCase = vi.fn(async () => ({
     chiefComplaint: [{ type: T0, value: encodeText("new"), alt: "new" }],
   }));
-  const planCase = vi.fn(async () => ({
-    diagnosis: { name: "Influenza" },
-    outlineSegments: OUTLINE,
-    outlineAccepted: true,
-    recipe: [],
-  }));
-  const refine = vi.fn(async () => new Map<number, string>([[3, "6, male."]]));
-  const settle = vi.fn(
-    async (facts: PlanFacts, sections: Map<number, string>) => ({
-      plan: applySections(facts.plan, sections),
-      sections,
-    })
-  );
+  const planCase = vi.fn();
   const log = { info: vi.fn(), error: vi.fn(), warn: vi.fn() };
   const leaf = { name: "ECG", code: "ECG-1" };
   const graph = {
@@ -98,6 +68,7 @@ function fake() {
     runtime: {
       log,
       catalogs: {
+        diagnosis: { toEnglish: (name: string) => name },
         anamnesis: {
           list: () => ["Allergies", "Family"],
           fromEnglish: (c: string, l: string) =>
@@ -124,7 +95,6 @@ function fake() {
     planCase,
     renderCase,
     rerolls: { planUnit, render, mimeOf, patient },
-    refiner: { refine, settle },
     translateOutline: undefined,
   } as unknown as GraphAppContext;
   const service = createCaseGenerationService(
@@ -140,60 +110,73 @@ function fake() {
     patient,
     renderCase,
     planCase,
-    refine,
-    settle,
   };
 }
 type F = ReturnType<typeof fake>;
 
-async function start(f: F) {
-  const done = await f.service.generate({
-    diagnosis: "Influenza",
-    generationFlags: ["patient", "chiefComplaint", "anamnesis", "procedures"],
-    mode: "normal",
-    language: "en",
-  } as CaseGenerationRequest);
-  return done.context!;
-}
+const SECTIONS = {
+  patient: "58, male.",
+  chiefComplaint: "Sharp pain.",
+  anamnesis: "None.",
+  procedures: "ECG.",
+};
 
+/** A refineField call: no context, the client's target and sections. */
 async function regen(
   f: F,
   regenerate: unknown[],
-  opts: { language?: string; current?: unknown; context?: string } = {}
+  opts: { language?: string; target?: unknown; sections?: unknown } = {}
 ) {
-  const context = opts.context ?? (await start(f));
   const result = await f.service.generate({
+    action: "refineField",
+    diagnosis: "Influenza",
     language: opts.language ?? "en",
-    context,
     regenerate,
-    current: "current" in opts ? opts.current : CURRENT,
+    target: "target" in opts ? opts.target : CURRENT,
+    sections: "sections" in opts ? opts.sections : SECTIONS,
   } as unknown as CaseGenerationRequest);
-  return { result, context };
+  return { result };
 }
 
 const lastRevision = (f: F) =>
   (f.planUnit.mock.lastCall as unknown as [unknown, { revision: string }])[1]
     .revision;
 
-describe("field, no instruction", () => {
-  it("renderCase narrowed to the field; other fields read from current, the target from the plan", async () => {
+describe("field, no instruction, no target", () => {
+  it("renderCase narrowed to the field, from the client's sections as they are; no plan, no overlay", async () => {
     const f = fake();
-    const { result, context } = await regen(f, [{ path: ["chiefComplaint"] }]);
+    const { result } = await regen(f, [{ path: ["chiefComplaint"] }], {
+      target: undefined,
+    });
     const call = f.renderCase.mock.calls.at(-1) as unknown as [
-      { generationFlags: string[]; outlineSections: Record<string, string> },
+      {
+        generationFlags: string[];
+        outlineSections: Record<string, string>;
+        diagnosis: unknown;
+      },
     ];
     expect(call[0].generationFlags).toEqual(["chiefComplaint"]);
-    expect(call[0].outlineSections).toEqual({
-      ...outlineSections(OUTLINE),
-      patient:
-        "Name: Max\nAge: 58\nGender: male\nHeight: 180 cm\nWeight: 80 kg",
-      anamnesis: "### Allergien\n\na0\n\na1\n\n### Familie\n\nf0",
-      // chiefComplaint: the plan's own section
-    });
-    expect(call[0].outlineSections.chiefComplaint).toBe("Sharp pain.");
+    expect(call[0].outlineSections).toEqual(SECTIONS);
+    expect(call[0].diagnosis).toEqual({ name: "Influenza" });
+    expect(f.planCase).not.toHaveBeenCalled();
+    expect(result.status).toBe("done");
     expect(result.pieces).toHaveLength(1);
     expect(result.pieces![0]).toMatchObject({ path: ["chiefComplaint"] });
-    expect(result.context).toBe(context);
+    // The cache goes back as it came: empty, none was sent.
+    expect(decodeContext(result.context)).toEqual({ v: 2 });
+  });
+
+  it("its own section empty: INVALID_PATH, 400", async () => {
+    const f = fake();
+    const { result } = await regen(f, [{ path: ["chiefComplaint"] }], {
+      target: undefined,
+      sections: { patient: "58, male." },
+    });
+    expect(result.error).toMatchObject({
+      code: "INVALID_PATH",
+      statusCode: 400,
+    });
+    expect(f.renderCase).not.toHaveBeenCalled();
   });
 });
 
@@ -211,7 +194,7 @@ describe("unit path", () => {
         [{ path: ["anamnesis", category], instruction: "add penicillin" }],
         {
           language,
-          current: {
+          target: {
             ...CURRENT,
             anamnesis: [{ category, parts: CURRENT.anamnesis[0]!.parts }],
           },
@@ -273,7 +256,7 @@ describe("unit path", () => {
     expect(f.render).not.toHaveBeenCalled();
   });
 
-  it("a unit not in current: INVALID_PATH, 400", async () => {
+  it("a unit not in target: INVALID_PATH, 400", async () => {
     const f = fake();
     const { result } = await regen(f, [
       { path: ["anamnesis", "Nope"], instruction: "x" },
@@ -425,7 +408,7 @@ describe("chief complaint and field refine", () => {
 });
 
 describe("patient", () => {
-  it("refine: the plan's patient section plus current patient and instruction", async () => {
+  it("refine: the patient section plus target patient and instruction", async () => {
     const f = fake();
     const { result } = await regen(f, [
       { path: ["patient"], instruction: "make him a child" },
@@ -443,12 +426,12 @@ describe("patient", () => {
     ]);
   });
 
-  it("refine without current.patient: INVALID_PATH, 400", async () => {
+  it("refine without target.patient: INVALID_PATH, 400", async () => {
     const f = fake();
     const { result } = await regen(
       f,
       [{ path: ["patient"], instruction: "x" }],
-      { current: { chiefComplaint: CURRENT.chiefComplaint } }
+      { target: { chiefComplaint: CURRENT.chiefComplaint } }
     );
     expect(result.error).toMatchObject({
       code: "INVALID_PATH",
@@ -458,43 +441,59 @@ describe("patient", () => {
   });
 });
 
-describe("outline", () => {
-  it('["outline"] alone plans again and stops at the plan', async () => {
+describe("patient reroll", () => {
+  it("target.patient without instruction: an alternative from the patient section", async () => {
     const f = fake();
-    const { result } = await regen(f, [{ path: ["outline"] }]);
-    expect(f.planCase).toHaveBeenCalledTimes(2);
-    expect(f.planCase).toHaveBeenLastCalledWith(
+    const { result } = await regen(f, [{ path: ["patient"] }]);
+    expect(f.patient).toHaveBeenCalledWith(
+      "58, male.",
+      expect.stringContaining("alternative")
+    );
+    expect(result.pieces).toEqual([
+      expect.objectContaining({ path: ["patient"] }),
+    ]);
+  });
+
+  it("no target and no instruction: renders from its section, like any field", async () => {
+    const f = fake();
+    await regen(f, [{ path: ["patient"] }], { target: undefined });
+    expect(f.renderCase).toHaveBeenCalledWith(
+      expect.objectContaining({ generationFlags: ["patient"] })
+    );
+  });
+});
+
+describe("what a refineField call reads", () => {
+  it("sections reach the planner as given; the diagnosis is resolved", async () => {
+    const f = fake();
+    f.planUnit.mockResolvedValue([planned(T0, "new"), planned(IMG, "cc1")]);
+    await regen(f, [{ path: ["chiefComplaint"], instruction: "x" }], {
+      sections: { patient: "P", chiefComplaint: "C" },
+    });
+    expect(f.planUnit).toHaveBeenCalledWith(
+      { field: "chiefComplaint" },
       expect.objectContaining({
-        mode: "plan",
         diagnosis: { name: "Influenza" },
+        outlineSections: {
+          patient: "P",
+          chiefComplaint: "C",
+          anamnesis: "",
+          procedures: "",
+        },
       })
     );
-    expect(result).toMatchObject({ status: "planned", plan: OUTLINE });
   });
 
-  it("section entries: refined by heading, settled, planned with changed", async () => {
+  it("a garbage context is ignored", async () => {
     const f = fake();
-    const { result } = await regen(f, [
-      { path: ["outline", 3], instruction: "a child" },
-    ]);
-    expect(f.refine).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({ target: 'the section "## Patient"' })
-    );
-    expect(f.settle).toHaveBeenCalledTimes(1);
-    expect(result).toMatchObject({ status: "planned", changed: [3] });
-    expect(result.plan![4]!.text).toBe("6, male.");
-  });
-
-  it("mixing outline and case entries: INVALID_PATH, 400", async () => {
-    const f = fake();
-    const { result } = await regen(f, [
-      { path: ["outline", 3], instruction: "x" },
-      { path: ["chiefComplaint"] },
-    ]);
-    expect(result.error).toMatchObject({
-      code: "INVALID_PATH",
-      statusCode: 400,
-    });
+    const result = await f.service.generate({
+      action: "refineField",
+      diagnosis: "Influenza",
+      language: "en",
+      context: "bm90IGd6aXA=",
+      regenerate: [{ path: ["chiefComplaint"] }],
+      sections: SECTIONS,
+    } as unknown as CaseGenerationRequest);
+    expect(result.status).toBe("done");
   });
 });

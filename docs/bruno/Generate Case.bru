@@ -11,7 +11,10 @@ post {
 }
 
 body:json {
+  // `action` picks the call: generate | acceptPlan | refinePlan | refineField.
+  // Every action carries `diagnosis` and/or `icd` (resolved on each call).
   {
+    "action": "generate",
     "diagnosis": "diabetes",
     "generationFlags": [
       "patient",

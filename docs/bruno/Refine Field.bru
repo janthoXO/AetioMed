@@ -1,0 +1,57 @@
+meta {
+  name: Refine Field
+  type: http
+  seq: 16
+}
+
+post {
+  url: {{base_url}}/api/cases
+  body: json
+  auth: inherit
+}
+
+body:json {
+  // Change fields of an existing case. Fresh jobId per call; `context` is
+  // not needed. Each entry: `path` (array, never a string), optional
+  // `instruction` (refine; absent = reroll, an alternative).
+  // `target`: what is rewritten, as the client holds it now (text only,
+  // parts as { type: MIME, alt }); required for a refine and for any unit or
+  // part path. `sections`: the context each field planner reads, one text
+  // per field (a proposal's value, a plan section, the saved field); absent =
+  // empty. A field path with no instruction and no target is generated from
+  // its own section.
+  // Paths: ["patient"|"chiefComplaint"|"anamnesis"|"procedures"],
+  // ["chiefComplaint", i], ["anamnesis", category(, i)],
+  // ["procedures", code(, i)]. Answers `done` with `pieces` (a unit may
+  // carry `changedParts`).
+  {
+    "action": "refineField",
+    "diagnosis": "diabetes",
+    "language": "de",
+    "target": {
+      "anamnesis": [
+        {
+          "category": "Allergien",
+          "parts": [
+            { "type": "text/plain", "alt": "Ich habe keine bekannten Allergien." }
+          ]
+        }
+      ]
+    },
+    "sections": {
+      "patient": "72, weiblich.",
+      "anamnesis": "### Allergien\n\nKeine bekannten Allergien."
+    },
+    "regenerate": [
+      {
+        "path": ["anamnesis", "Allergien"],
+        "instruction": "Penicillinallergie ergänzen"
+      }
+    ]
+  }
+}
+
+settings {
+  encodeUrl: true
+  timeout: 0
+}

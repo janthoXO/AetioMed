@@ -6,17 +6,17 @@ import type { GraphAppContext } from "./graph/appContext.js";
 import type { Case } from "@/core/graph/shared/domain/Case.js";
 import type { Language } from "@/core/graph/shared/domain/Language.js";
 import { RunModeSchema } from "@/core/graph/shared/domain/RunMode.js";
-import type {
-  CaseGenerationRequest,
-  ContinuationRequest,
-  FirstCallRequest,
-  Regenerate,
-} from "@/api/index.js";
+import type { CaseGenerationRequest, RequestOf } from "@/api/index.js";
 import {
-  InvalidPathError,
   regenerateEntry,
   type CasePiece,
+  type RefineInputs,
 } from "./regenerate.js";
+import type { Diagnosis } from "@/core/graph/shared/domain/Diagnosis.js";
+import {
+  RecipeSchema,
+  type Recipe,
+} from "@/core/graph/02-plan/02-outline/recipe.js";
 import { getRequestContext, runWithContext } from "./graph/utils/context.js";
 import { AppError, OutlineNotAcceptedError } from "./graph/errors/AppError.js";
 import {
@@ -61,6 +61,9 @@ const PlanBodySchema = z.object({
   mode: RunModeSchema,
   language: z.string(),
   plan: OutlineSegmentsSchema,
+  recipe: RecipeSchema.describe(
+    "The plan's recipe (#216): store it with the plan and send it on a refinePlan; never shown to the author."
+  ),
   changed: z
     .array(z.number().int())
     .optional()
@@ -71,9 +74,7 @@ const PlanBodySchema = z.object({
     .string()
     .optional()
     .describe(
-      "Opaque generation context (#272), on a plan-mode stop: send it back, " +
-        "with the possibly edited `plan`, to generate the case. Absent on a " +
-        "normal-mode plan: its case response carries the context."
+      "Opaque cache, on a plan-mode stop: send it back with the next call about this plan. Absent on a normal-mode plan."
     ),
 });
 
@@ -91,6 +92,7 @@ export function planPayloadOf(result: CaseGenerationResult): PlanPayload {
     mode: "plan",
     language: language!,
     plan: result.plan!,
+    recipe: result.recipe!,
     ...(result.changed && { changed: result.changed }),
     context: context!,
   };
@@ -106,12 +108,14 @@ export type CaseGenerationResult = {
   /** Plan review: heading indices of the sections a refine changed. */
   changed?: number[];
   plan?: OutlineSegments;
+  /** Set with `plan` on `planned`. */
+  recipe?: Recipe;
   /**
    * Language generation ran in (echoes `req.language`, default `en`).
    * Set on success and plan stop.
    */
   language?: Language;
-  /** Encoded {@link GenerationContext}; set on `done` and `planned`. */
+  /** Encoded cache ({@link GenerationContext}); set on `done` and `planned`. */
   context?: string;
   error?: CaseGenerationResultError;
 };
@@ -227,14 +231,14 @@ export function createCaseGenerationService(
 
   /**
    * Plan for display. Server-owned headings come from the catalogues, never
-   * from a free translation; the body is translated out under the sandwich,
-   * and already in `language` without it.
+   * from a free translation; the body is translated out under the sandwich
+   * (a segment the cache already shows for this text is kept), and already in
+   * `language` without it.
    */
   async function localizePlan(
     outline: OutlineSegments,
     language: Language,
-    /** Earlier context: a segment unchanged since keeps its shown text. */
-    previous?: GenerationContext
+    cache: GenerationContext
   ): Promise<OutlineSegments> {
     const headings = await localizeHeadings(
       graph.runtime,
@@ -243,7 +247,7 @@ export function createCaseGenerationService(
       getRequestContext()
     );
     return sandwich
-      ? translatePlanOut(outline, headings, previous)
+      ? translatePlanOut(outline, headings, language, cache)
       : outline.map((segment, i) => ({
           fixed: segment.fixed,
           text: headings.has(i)
@@ -255,12 +259,12 @@ export function createCaseGenerationService(
   async function translatePlanOut(
     english: OutlineSegments,
     headings: Map<number, string>,
-    previous?: GenerationContext
+    language: Language,
+    cache: GenerationContext
   ): Promise<OutlineSegments> {
+    const cached = cache.plan?.language === language ? cache.plan : undefined;
     const kept = (i: number) =>
-      previous?.plan[i]?.text === english[i]!.text
-        ? previous.localized?.[String(i)]
-        : undefined;
+      cached?.working[i] === english[i]!.text ? cached.shown[i] : undefined;
     // A localized heading carries its body (frozen General, #221): the
     // dictionary owns the heading line, the translator only the body.
     const bodyOf = (text: string) => text.slice(text.indexOf("\n") + 1).trim();
@@ -289,21 +293,22 @@ export function createCaseGenerationService(
   }
 
   /**
-   * Handed-in plan in the context's working language, or
-   * {@link InvalidPlanError}. A segment equal to what the reviewer was shown
-   * (`context.localized`) is untouched and comes from `context.plan`; only
-   * edited ones are translated in (sandwich). Fixed headings are server-owned,
-   * restored by position, not trusted from a translation.
+   * Handed-in plan in the working language, or {@link InvalidPlanError}. Not
+   * English: a segment the cache shows as is comes from the cache's working
+   * text; every other one is translated in (sandwich). Fixed headings are
+   * server-owned, restored by position, never trusted from a translation.
    */
   async function workingPlanOf(
     plan: OutlineSegments,
-    context: GenerationContext
+    language: Language,
+    cache: GenerationContext
   ): Promise<OutlineSegments> {
     const anamnesisCategories = graph.runtime.catalogs.anamnesis.list();
-    const shown = context.localized;
     let working = plan;
-    if (shown) {
-      const untouched = (i: number) => plan[i]!.text === shown[String(i)];
+    if (language !== "en") {
+      const cached = cache.plan?.language === language ? cache.plan : undefined;
+      const untouched = (i: number) =>
+        cached?.shown[i] === plan[i]!.text && cached.working[i] !== undefined;
       const misses = plan.flatMap((segment, i) =>
         !untouched(i) && segment.text.trim() !== "" ? [i] : []
       );
@@ -318,7 +323,7 @@ export function createCaseGenerationService(
         plan.map((segment, i) => ({
           fixed: segment.fixed,
           text: untouched(i)
-            ? (context.plan[i]?.text ?? segment.text)
+            ? cached!.working[i]!
             : (translated[String(i)] ?? segment.text),
         })),
         { anamnesisCategories }
@@ -338,37 +343,55 @@ export function createCaseGenerationService(
     signal: AbortSignal
   ): Promise<CaseGenerationResult> {
     const language = req.language;
+    const difficulty = req.difficulty;
+    const cache = decodeContext(req.context);
 
     return runWithContext(
       async (): Promise<CaseGenerationResult> => {
-        const continuation = "context" in req && req.context ? req : undefined;
-        const first = continuation
-          ? { context: decodeContext(continuation.context) }
-          : await firstPlan(req as FirstCallRequest, language);
-        if ("status" in first) return first;
-        const { context } = first;
-
-        const plan = continuation?.plan
-          ? await workingPlanOf(continuation.plan, context)
-          : context.plan;
-        if (continuation?.regenerate) {
-          return regenerate(continuation, { ...context, plan });
+        // Before the graph: English name (+ code with ICD), or a 400/503 (#237).
+        const diagnosis = await resolveDiagnosis(
+          { icd: opts.icd, runtime: graph.runtime },
+          { icd: req.icd, name: req.diagnosis },
+          language
+        );
+        switch (req.action) {
+          case "generate":
+            return generate(req, diagnosis);
+          case "acceptPlan": {
+            const plan = await workingPlanOf(req.plan, language, cache);
+            return done(
+              await graph.renderCase({
+                diagnosis,
+                generationFlags: req.generationFlags,
+                difficulty,
+                // Each case node reads only its own sections (#215).
+                outlineSections: outlineSections(plan),
+              })
+            );
+          }
+          case "refinePlan":
+            return refinePlan(req, diagnosis);
+          case "refineField": {
+            const s = req.sections;
+            const inputs: RefineInputs = {
+              diagnosis,
+              target: req.target,
+              difficulty,
+              sections: {
+                patient: s.patient ?? "",
+                chiefComplaint: s.chiefComplaint ?? "",
+                anamnesis: s.anamnesis ?? "",
+                procedures: s.procedures ?? "",
+              },
+            };
+            const pieces = await Promise.all(
+              req.regenerate.map((entry) =>
+                regenerateEntry(graph, inputs, entry)
+              )
+            );
+            return { ...done(), pieces: pieces.flat() };
+          }
         }
-
-        const generatedCase = await graph.renderCase({
-          diagnosis: context.diagnosis,
-          generationFlags: context.generationFlags,
-          difficulty: req.difficulty,
-          // Each case node reads only its own sections (#215).
-          outlineSections: outlineSections(plan),
-        });
-        return {
-          jobId,
-          status: "done",
-          case: generatedCase,
-          language,
-          context: encodeContext({ ...context, localized: undefined, plan }),
-        };
       },
       jobId,
       req.llmConfig,
@@ -376,181 +399,129 @@ export function createCaseGenerationService(
       signal
     );
 
-    /**
-     * First call: resolve the diagnosis, plan. Plan mode stops with the
-     * (localized) plan; normal mode hands the plan over and returns the
-     * context to render from.
-     */
-    async function firstPlan(
-      req: FirstCallRequest,
-      language: Language
-    ): Promise<{ context: GenerationContext } | CaseGenerationResult> {
-      // Before the graph: English name (+ code with ICD), or a 400/503 (#237).
-      const diagnosis = await resolveDiagnosis(
-        { icd: opts.icd, runtime: graph.runtime },
-        { icd: req.icd, name: req.diagnosis },
-        language
-      );
+    /** A finished case (or pieces); the cache goes back as it came. */
+    function done(generated?: Case): CaseGenerationResult {
+      return {
+        jobId,
+        status: "done",
+        ...(generated && { case: generated }),
+        language,
+        context: encodeContext(cache),
+      };
+    }
+
+    /** Plan; plan mode stops with it, normal mode hands it over and renders. */
+    async function generate(
+      req: RequestOf<"generate">,
+      diagnosis: Diagnosis
+    ): Promise<CaseGenerationResult> {
       const planned = await graph.planCase({
         diagnosis,
         generationFlags: req.generationFlags,
         userInstructions: req.userInstructions,
         language,
-        difficulty: req.difficulty,
+        difficulty,
         mode: req.mode,
       });
-      const context: GenerationContext = {
-        v: 1,
-        diagnosis: planned.diagnosis,
-        generationFlags: req.generationFlags,
-        ...(req.userInstructions && { userInstructions: req.userInstructions }),
-        plan: planned.outlineSegments,
-        // Plan-mode outline is written in the request language without the sandwich.
-        planLanguage: req.mode === "plan" && !sandwich ? language : "en",
-        recipe: planned.recipe,
-      };
-
       // Shown even if judge never accepted; reviewer judges.
-      if (req.mode === "plan") return planStop(context);
+      if (req.mode === "plan")
+        return planStop(planned.outlineSegments, planned.recipe);
       // Never render an unaccepted outline.
       if (!planned.outlineAccepted) throw new OutlineNotAcceptedError();
       startOpts.onPlan?.({
         jobId,
         mode: "normal",
         language,
-        plan: context.plan,
+        plan: planned.outlineSegments,
+        recipe: planned.recipe,
       });
-      return { context };
+      return done(
+        await graph.renderCase({
+          diagnosis,
+          generationFlags: req.generationFlags,
+          difficulty,
+          outlineSections: outlineSections(planned.outlineSegments),
+        })
+      );
     }
 
     /** Plan-mode stop: the plan for review, localized when not English. */
     async function planStop(
-      context: GenerationContext,
-      revised?: { previous: GenerationContext; changed: number[] }
+      plan: OutlineSegments,
+      recipe: Recipe,
+      changed?: number[]
     ): Promise<CaseGenerationResult> {
       const shown =
         language === "en"
           ? undefined
-          : await localizePlan(context.plan, language, revised?.previous);
+          : await localizePlan(plan, language, cache);
       return {
         jobId,
         status: "planned",
-        plan: shown ?? context.plan,
-        ...(revised && { changed: revised.changed }),
+        plan: shown ?? plan,
+        recipe,
+        ...(changed && { changed }),
         language,
         context: encodeContext({
-          ...context,
-          localized: shown
-            ? Object.fromEntries(shown.map((s, i) => [String(i), s.text]))
-            : undefined,
+          v: 2,
+          ...(shown && {
+            plan: {
+              language,
+              shown: shown.map((s) => s.text),
+              working: plan.map((s) => s.text),
+            },
+          }),
         }),
       };
     }
 
     /**
-     * Regenerate entries (#272). Outline paths are plan review: a whole-outline
-     * reroll plans again from the first call's inputs (new recipe roll);
-     * section entries (comments, or "an alternative") rewrite those sections,
-     * judged once, back to plan review with `changed`. Case paths run
-     * concurrently into pieces against `current`; the context comes back
-     * unchanged.
+     * A plan-review comment on one section (or "an alternative"): rewrite
+     * the sections it changes, judged once, back to plan review with `changed`.
      */
-    async function regenerate(
-      continuation: ContinuationRequest,
-      context: GenerationContext
+    async function refinePlan(
+      req: RequestOf<"refinePlan">,
+      diagnosis: Diagnosis
     ): Promise<CaseGenerationResult> {
-      const entries = continuation.regenerate!;
-      const difficulty = req.difficulty;
-      const outline = entries.filter((e) => e.path[0] === "outline");
-      if (outline.length > 0 && outline.length < entries.length)
-        throw new InvalidPathError(
-          ["outline"],
-          "outline entries cannot be mixed with case entries"
-        );
-      if (outline.length === 0) {
-        const pieces = await Promise.all(
-          entries.map((entry) =>
-            regenerateEntry(
-              graph,
-              context,
-              entry,
-              continuation.current,
-              difficulty
-            )
-          )
-        );
-        return {
-          jobId,
-          status: "done",
-          pieces: pieces.flat(),
-          language,
-          context: continuation.context,
-        };
-      }
-
-      if (outline.some((e) => e.path.length === 1)) {
-        if (entries.length > 1)
-          throw new InvalidPathError(
-            ["outline"],
-            "a whole-outline entry must be the only one"
-          );
-        const planned = await graph.planCase({
-          diagnosis: context.diagnosis,
-          generationFlags: context.generationFlags,
-          userInstructions: context.userInstructions,
-          language,
-          difficulty,
-          mode: "plan",
-        });
-        return planStop({
-          ...context,
-          plan: planned.outlineSegments,
-          planLanguage: sandwich ? "en" : language,
-          recipe: planned.recipe,
-        });
-      }
-
+      const plan = await workingPlanOf(req.plan, language, cache);
+      const recipe = req.recipe ?? [];
       const facts: PlanFacts = {
-        plan: context.plan,
-        planLanguage: context.planLanguage,
-        diagnosis: context.diagnosis,
+        plan,
+        // Plan-mode bodies are written in the request language without the sandwich.
+        planLanguage: sandwich ? "en" : language,
+        diagnosis,
         difficulty: difficulty ?? "medium",
-        recipe: context.recipe,
+        recipe,
+        userInstructions: req.userInstructions,
       };
-      const sections = await Promise.all(
-        outline.map((entry) =>
-          graph.refiner.refine(facts, sectionRequest(context, entry))
-        )
-      );
-      const settled = await graph.refiner.settle(
+      const sections = await graph.refiner.refine(
         facts,
-        new Map(sections.flatMap((m) => [...m]))
+        sectionRequest(plan, req.section, req.instruction)
       );
+      const settled = await graph.refiner.settle(facts, sections);
       return planStop(
-        { ...context, plan: settled.plan },
-        {
-          previous: context,
-          changed: [...settled.sections.keys()].sort((a, b) => a - b),
-        }
+        settled.plan,
+        recipe,
+        [...settled.sections.keys()].sort((a, b) => a - b)
       );
     }
   }
 
   /** A plan-review comment on one section; without instruction, "an alternative". */
-  function sectionRequest(context: GenerationContext, entry: Regenerate) {
-    const heading = sectionHeadings(context.plan).find(
-      (h) => h.index === entry.path[1]
+  function sectionRequest(
+    plan: OutlineSegments,
+    section: number,
+    instruction: string | undefined
+  ) {
+    const heading = sectionHeadings(plan).find(
+      (h) => h.index === section
     )?.heading;
-    if (!heading)
-      throw new InvalidPathError(
-        entry.path as (string | number)[],
-        "no such section"
-      );
+    if (!heading) throw new InvalidPlanError(`No section at index ${section}`);
     return {
       target: `the section "${heading}"`,
-      focus: entry.path[1] as number,
+      focus: section,
       instruction:
-        entry.instruction ??
+        instruction ??
         "Write an alternative version of the target section with different concrete details; keep every other section consistent with it.",
     };
   }

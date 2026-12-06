@@ -136,63 +136,72 @@ Never `## General` — the home of every pedagogical note (hallmarks, distractor
 reasoning); the outline prompt and judge keep the field sections to facts only. A field that
 _is_ generated wins over its section (`altOf`).
 
-**The generator is stateless between calls (#159).** A call carries everything it needs — the
-request, and on a continuation the **generation context** (#272) — and nothing survives it: no
-job record, no checkpoint, no stored API key. The context (`core/generationContext.ts`) is every
-generator internal a later call needs and nothing about the case as it is now
-(resolved diagnosis, requested flags, user instructions, the working-language plan, its recipe,
-and in plan mode the `localized` plan the reviewer was shown), handed out as an opaque string on every `done`/`planned` result — versioned JSON → gzip →
-base64, decoded by a Zod schema (`decodeContext`, never cast; garbage is `INVALID_CONTEXT`, 400).
-Clients store it with the case and send it back unread. A first call (no `context`) resolves the
-diagnosis and runs the plan graph, then stops in plan mode (`status: "planned"`, the outline
-handed back in the request language) or continues straight into the case graph in normal mode
-(`status: "done"`); a continuation skips `resolveDiagnosis` and planning and generates the case
-from the context's plan (or the reviewer's `plan`, if sent) — the same jobId as the plan's own
-call is fine, since the channel allows exactly this one reuse (see
-`core/jobEvents/channel.ts`'s `open()` below). `opts.onPlan` is called with a normal-mode job's
-plan (`PlanPayload`) as soon as it exists, while the case is still being generated, so a
-transport can hand it over on the way without waiting for the result; a plan-mode job's plan is
-its result instead, never delivered through `onPlan`. `CaseGenerationResult.status` is one of
-`"done" | "planned" | "failed"` — `"planned"` is where a plan-mode call without a plan stops.
+**The generator is stateless between calls (#159).** A call carries everything it needs — its
+request — and nothing survives it: no job record, no checkpoint, no stored API key. The request is
+one schema, `z.discriminatedUnion("action", …)` (`api/CaseGenerationRequest.ts`), four actions
+that are each a complete call (#272). Every one carries `diagnosis`/`icd` (resolved on **every**
+call, `resolveDiagnosis`), `language`, `difficulty`, `llmConfig`, `jobId` and an optional `context`:
+
+- `generate` — `generationFlags`, `userInstructions` (one string, absent = none), `mode`
+  (`normal` default | `plan`). Runs the plan graph, then stops in plan mode (`status: "planned"`,
+  the outline handed back in the request language) or continues straight into the case graph in
+  normal mode (`status: "done"`). A whole-outline reroll is gone: it is a `generate` in plan mode.
+- `acceptPlan` — `generationFlags`, `plan` (the reviewer's, possibly edited): generates the case
+  from it, no planning.
+- `refinePlan` — `plan`, `section` (heading segment index), `instruction?`, `userInstructions?`,
+  `recipe?`: the outline refiner (`02-outline/refine.gateway.ts`) names sections by heading line
+  (`## Patient`, an enum built from the plan) mapped back to the index in code (`sectionHeadings`),
+  then `graph/refine.ts`'s `settle` applies them and runs the outline judge (one
+  section-replacement revision on reject); comes back `planned` with `changed` and the recipe.
+- `refineField` — see below.
+
+The **recipe** (#216) travels with the plan: `PlanPayload` carries a required `recipe`, the client
+stores it with the plan and sends it back on `refinePlan` (the judge holds the refine to it;
+absent: not checked). The **context** (`core/generationContext.ts`, `{ v: 2, plan? }`) is only a
+cache, handed out as an opaque string on every `done`/`planned` result — versioned JSON → gzip →
+base64 — and sent back unread; never required: every input a call needs is a request field.
+`decodeContext` never throws, garbage or absent is an empty cache (the call only does more work).
+`opts.onPlan` is called with a normal-mode job's plan (`PlanPayload`) as soon as it exists, while
+the case is still being generated, so a transport can hand it over on the way without waiting for
+the result; a plan-mode job's plan is its result instead, never delivered through `onPlan`. The
+same jobId as the plan's own call is fine, since the channel allows exactly this one reuse (see
+`core/jobEvents/channel.ts`'s `open()` below). `CaseGenerationResult.status` is one of
+`"done" | "planned" | "failed"` — `"planned"` is where a plan-mode `generate` and a `refinePlan` stop.
 Recovering a crashed call is the transport's job, not the service's: NATS redelivers an unacked
 request (see the NATS Layer section below), and a REST client just resends. Every per-request
 `llmConfig` (API key included) lives only on that call's `AsyncLocalStorage`-bound context —
 nothing is ever written to disk for it to survive with.
 
-**Regenerate (#272).** A continuation with `regenerate: [{ path, instruction? }]` changes an
-existing case or plan instead of generating it whole. `path` is an array, built never parsed
-(`CasePathSchema`): `["outline"]`, `["outline", i]` (a section by its heading segment's index),
-a field, a unit (`["anamnesis", category as in the case]`, `["procedures", code]`, `order`
-without a code) or a part (`[..., i]`; chief complaint is one unit, so `["chiefComplaint", i]`
-is a part). The context stays **static**: what the case is now — manual edits, accepted
-regenerations — comes in as `current` (patient, and every unit's parts as `{ type, alt }`, in
-the request language), which wins over the plan's sections wherever present (`sectionsOf`,
-`core/regenerate.ts`); the client sends exactly the fields it locks. The context comes back
-unchanged. Outline paths are plan review only: `["outline"]` re-plans from the first call's
-inputs (new recipe roll); `["outline", i]` (an instruction, or "an alternative") goes to the
-outline refiner (`02-outline/refine.gateway.ts`), which names sections by heading line
-(`## Patient`, an enum built from the plan) mapped back to the index in code
-(`sectionHeadings`), then `graph/refine.ts`'s `settle` applies them and runs the outline judge
-(one section-replacement revision on reject); the plan comes back `planned` with `changed`.
-Outline and case paths never mix. Case paths run concurrently under one job slot into `pieces`
-(`{ path, value, changedParts? }`), each through one path (`regenerateEntry`):
-- a field without instruction is "regenerate from plan": `renderCase` narrowed to it, its own
-  section from the plan, every other field from `current`;
-- a patient refine re-runs `generatePatient` with the current patient and the request;
+**refineField (#272).** `regenerate: [{ path, instruction? }]` changes parts of an existing case
+(case paths only — outline paths are gone). `path` is an array, built never parsed
+(`CasePathSchema`): a field, a unit (`["anamnesis", category as in the case]`,
+`["procedures", code]`, `order` without a code) or a part (`[..., i]`; chief complaint is one unit,
+so `["chiefComplaint", i]` is a part). Two client-assembled inputs, text only, in the request
+language, no plan fallback: `target` (what is rewritten: patient, and the parts of every unit under
+the paths as `{ type, alt }`) and `sections` (`{ patient?, chiefComplaint?, anamnesis?,
+procedures? }`, default `{}`: what each field's planner reads besides its target — a proposal's
+value, a plan section or the saved field; used as is, absent = empty). Entries run concurrently
+under one job slot into `pieces` (`{ path, value, changedParts? }`), each through one path
+(`regenerateEntry`, `core/regenerate.ts`):
+
+- a field with no instruction and no target is "render from its section": `renderCase` narrowed to
+  it, from `sections` (`INVALID_PATH` if its own section is empty);
+- a patient path without instruction but with `target.patient` is a patient reroll ("an
+  alternative"), with an instruction a refine: `generatePatient` with the target patient and the request;
 - everything else goes through the unit's planner (`graph/reroll.ts`'s `planUnit`) with the
-  unit's current parts, the request (a reroll asks for "an alternative") and the focused part
-  (`revisionSection`); a field refine does that for every unit in `current`. The English unit
-  key comes from `current` and the catalogues (category via `fromEnglish`, procedure by
+  target's parts, the request (a reroll asks for "an alternative") and the focused part
+  (`revisionSection`); a field refine does that for every unit in `target`. The English unit
+  key comes from `target` and the catalogues (category via `fromEnglish`, procedure by
   `code`; freeform: the unit's own name).
 
 Code, not the prompt, holds the result to the path: at unit depth only planned parts that differ
-from the current ones (`alt` or MIME) are rendered and returned with `changedParts` (`value[k]`
+from the target's (`alt` or MIME) are rendered and returned with `changedParts` (`value[k]`
 replaces part `changedParts[k]`; a changed count renders the whole unit; nothing changed is
 `UNCHANGED`, 422); at part depth the plan must keep the part count and the focused part's MIME
 (retried once with the reason, then the call fails), and only that one part is rendered and
 returned. The plan graph's judge-driven revision (`outline_regenerate`) uses the same section
 replacement, so a revision never re-emits `<fixed>` headings; only the first generation is free
-text.
+text. The result's context is the request's cache, re-encoded.
 
 **`src/core/jobEvents/`** (#139) is the core-owned per-job event channel:
 `createJobEventChannel()` builds one instance, constructed once in `app.ts` and handed to
@@ -406,11 +415,11 @@ one into the other in the same call. With `TRANSLATION_SANDWICH` on:
 - **case graph**: `case_phase` (mounts the field fan-out and procedures; see below) →
   `05-translate-out/` (conditional on the response actually needing translation)
 
-`01-translate-in/` is one plain node, `translate_user_instructions`, translating every
-`userInstructions` value to English — the diagnosis arrives English already (#237), and a
+`01-translate-in/` is one plain node, `translate_user_instructions`, translating the
+`userInstructions` string to English — the diagnosis arrives English already (#237), and a
 one-node phase subgraph would only collapse in `GET /api/graph`'s xray. User instructions are read only up to the
-outline (#220): the outline absorbs them, no case-graph node receives them, and a request
-carrying a `context` has its `userInstructions` dropped by the request schema.
+outline (#220): the outline absorbs them and no case-graph node receives them; only `generate`
+and `refinePlan` carry them.
 `05-translate-out/` is three
 nodes, not a chain (issue 12): `translate_defined` and `translate_rest` run in parallel from
 `START`, each writing only its own state channel (`definedTranslations`/`restTranslations`,
@@ -447,7 +456,7 @@ actually read.
 steps — the first compiled in only when the medical-basis registry is non-empty:
 
 - **`basis_resolve`** — runs first, and only when the medical-basis registry (`src/core/graph/02-plan/01-basis/`) is non-empty: an absent registry means an absent node, not a node that runs and does nothing. The registry is a plain list built once in the composition root (`graph/index.ts`'s `createMedicalBasisRegistry`), **not** a second compile-time flag — its _size_ decides whether `basis_resolve` is compiled in, the same rule `assemble.ts` applies to `TRANSLATION_SANDWICH`. Every registered `MedicalBasisProvider` (`02-plan/01-basis/ports.ts`) returns plain text, or nothing when it has none for this query (not rendered), and is run concurrently; their fragments are concatenated in **registry order** (not completion order) — there is no LLM call spent deciding which source to use; a throwing provider is logged and skipped, a hanging one is bounded by the request's abort signal. `02-plan/01-basis/render.ts` renders the concatenated fragments into one "Medical basis" section of the plan's **user** message only (never the system message), each fragment fenced and headed by the provider's `description` alone — the fence delimiters are escaped if they appear inside a fragment's own content, so a fragment can never close its own fence early. The registry is `mappedSymptoms.ts` then `llmSymptoms.ts`: `mappedSymptoms.ts` reads the deployer's ICD→symptom ConceptMap (`symptoms.fhir.json`) and nothing else, and `llmSymptoms.ts` is its fallback, running only when the mapping has nothing for the ICD code, cache-aside (skips the LLM on a fresh cache hit).
-- **`outline_phase`** (mounts `02-plan/02-outline/`'s `buildPlanGraph`) — generates the tag-delimited outline (see "Outline segments" below), then a combined evaluate ⇄ revise `Command` loop (max 2 iterations, `outline_evaluate`/`outline_regenerate`) judging obviousness AND clinical consistency in one LLM call. Before the first generation the node rolls a **case recipe** (`02-outline/recipe.ts`, #216) in code with `runtime.random` (seedable; `Math.random` when unset): whether the presentation carries a diagnostic label — a referral suspicion in Chief complaint or the patient's own belief in Anamnesis — and whether it is correct, partially right or wrong, at the #212 rates. The generator gets its `instruction`, the judge its `rubric`; revisions and judge read the same rolled value from plan state. The recipe is logged, never returned to the client: later nodes see only the outline text. On the iteration cap, the loop ends with `outlineAccepted: false` rather than looping forever — what that means is the caller's call: normal mode throws `OutlineNotAcceptedError` (a behaviour change, #159 — it used to render anyway), plan mode shows the outline to the reviewer regardless, with no marker, and lets them judge consistency themselves. `languageOf(state, runtime)` binds the outline and its judge prompts to the request language (`boundLanguage(runtime)`) only in plan mode; normal mode passes no language (English) — independent of the sandwich, which controls the case-generation runtime's `languageOverride`, not this phase's audience.
+- **`outline_phase`** (mounts `02-plan/02-outline/`'s `buildPlanGraph`) — generates the tag-delimited outline (see "Outline segments" below), then a combined evaluate ⇄ revise `Command` loop (max 2 iterations, `outline_evaluate`/`outline_regenerate`) judging obviousness AND clinical consistency in one LLM call. Before the first generation the node rolls a **case recipe** (`02-outline/recipe.ts`, #216) in code with `runtime.random` (seedable; `Math.random` when unset): whether the presentation carries a diagnostic label — a referral suspicion in Chief complaint or the patient's own belief in Anamnesis — and whether it is correct, partially right or wrong, at the #212 rates. The generator gets its `instruction`, the judge its `rubric`; revisions and judge read the same rolled value from plan state. The recipe is logged and returned with the plan (`PlanPayload.recipe`, #272) for the client to store and send on a `refinePlan`; later nodes see only the outline text. On the iteration cap, the loop ends with `outlineAccepted: false` rather than looping forever — what that means is the caller's call: normal mode throws `OutlineNotAcceptedError` (a behaviour change, #159 — it used to render anyway), plan mode shows the outline to the reviewer regardless, with no marker, and lets them judge consistency themselves. `languageOf(state, runtime)` binds the outline and its judge prompts to the request language (`boundLanguage(runtime)`) only in plan mode; normal mode passes no language (English) — independent of the sandwich, which controls the case-generation runtime's `languageOverride`, not this phase's audience.
 
 **`case_phase`** (`buildCaseGenerationGraph`, `02-plan/graph.ts` / `04-case/graph.ts`) takes an
 outline as **input** (no outline generation happens here any more — that moved to
@@ -489,12 +498,13 @@ handed-back plan can never re-create outline structure that only the server is a
 
 **Only in plan mode, and only with the sandwich on, does a plan's body cross the language
 boundary at all** (its headings are localized in any non-English plan mode — see below): a
-plan-mode first call translates its fresh English outline out to the request language before
-returning it (`translatePlanOut`), and records what the reviewer was shown in the context's
-`localized` map (#272). A continuation carrying the reviewer's plan (`workingPlanOf`) takes every
-segment equal to `localized[i]` as untouched — `context.plan[i]`, no translation — and translates
-in only the edited ones. Normal mode never translates a plan. This replaced a per-replica
-in-memory cache (`planCache`), which a restart or another replica lost.
+plan-mode `generate` (and a `refinePlan`) translates its English outline out to the request language
+before returning it (`translatePlanOut`), and records what the reviewer was shown in the context's
+plan cache (`plan: { language, shown[], working[] }`, per segment, #272). `acceptPlan`/`refinePlan`
+(`workingPlanOf`) take every segment equal to `shown[i]` as untouched — `working[i]`, no
+translation — and translate in only the others; without the cache (or in another language) every
+non-empty segment is translated in. Normal mode never translates a plan. This replaced a
+per-replica in-memory cache (`planCache`), which a restart or another replica lost.
 
 **Headings are dictionary-translated, never free-translated.** Generation always reproduces the
 English skeleton; a non-English plan-mode plan gets its server-owned headings swapped in
@@ -914,10 +924,9 @@ stay silent for minutes, long enough for a proxy to treat the connection as idle
 telemetry are two concerns that happen to coincide, not one mechanism. `jobId` is a **body
 field**, validated against `src/api/JobId.ts`'s `JobIdSchema` since it is also a NATS subject
 token (`cases.result.<jobId>`) even when the request arrives over REST — the `?jobId=` query
-param is gone. **A body with a `context` is a continuation** (#272): it carries the plan, the
-diagnosis and the flags, so `diagnosis`/`icd`/`mode`/`generationFlags`/`userInstructions` sent with
-it are dropped; an optional `plan` is the reviewer's edited plan. The request schema is one
-`z.union`, made exclusive by `context` (and `plan`) being `never` on the first call; the same jobId as the plan's own call is fine (#159) — the per-job channel allows exactly this
+param is gone. The body is **one `z.discriminatedUnion("action", …)`** (#272): `generate`,
+`acceptPlan`, `refinePlan`, `refineField`, each a complete request — no first-call/continuation
+split. The same jobId as the plan's own call is fine (#159) — the per-job channel allows exactly this
 one reuse after a `planned` outcome (see `core/jobEvents/channel.ts`'s `open()` above). A
 duplicate jobId otherwise (still running, or finished within the channel's tombstone window) is
 a 409 `JOB_ALREADY_ACTIVE`/`JOB_ALREADY_COMPLETED` on either Accept path, answered before any
@@ -968,7 +977,7 @@ Three JetStream streams (`src/transports/nats/subjects.ts`, `streams.ts`):
   observer's `JobDirectory.watch()` tell "finished" (`{state: "terminal"}`) from "never existed
   here" (`{state: "unknown"}`) across replicas, the same distinction `channel.peek()` makes
   in-process. A `planned` job stops answering at once (#159), same as `cancel` above: its
-  continuation, with the same jobId, may run on any replica, so this one must not answer for it
+  next call (`acceptPlan`/`refinePlan`), with the same jobId, may run on any replica, so this one must not answer for it
   once it is over.
 - `cases.progress.<jobId>.<accepted|label|complete>` (core NATS, ephemeral fan-out, #144) — see
   "Progress publisher" below.
@@ -992,8 +1001,8 @@ still redelivered quickly, but a merely slow one isn't punished for it.
 **Ack only once the call's output is published (#159).** The generator keeps nothing between
 calls, so an unacked request _is_ the recovery path: a replica that dies mid-call stops
 heartbeating (`msg.working()`), the short ack wait (`REQUEST_ACK_WAIT_MS`) runs out, and
-JetStream hands the request to another replica — which reruns it from the start, or, for a
-plan-mode continuation carrying its `context`, reruns only the second half. `consumeCaseGenerateMessage`
+JetStream hands the request to another replica — which reruns it from the start (every action
+is a complete request; a `context` is only a cache). `consumeCaseGenerateMessage`
 (`cases.handler.ts`) calls `service.generate()`, publishes its outcome with `publishStop`, and
 only then calls `msg.ack()` — there is no earlier ack point, since there is no checkpoint to be
 durable at. The consumer's `max_deliver` is `REQUEST_MAX_ATTEMPTS + 1` (`streams.ts`): every
@@ -1121,9 +1130,9 @@ can run yet is never even dequeued into memory, while REST's `POST /api/cases` j
 when the job ends, including when a slot handed in turns out to address a duplicate `jobId` (a 409) that never runs.
 
 `CaseGenerationService` calls `limiter.acquire(signal)` only — there is no priority distinction
-between a fresh call and a plan-mode continuation carrying its `context`; both queue FIFO like any
-other request (#159 removed the priority lanes an earlier, checkpointed design needed to let a
-resumed job jump the queue — there is nothing left to resume).
+between actions; every call queues FIFO like any other request (#159 removed the priority lanes
+an earlier, checkpointed design needed to let a resumed job jump the queue — there is nothing
+left to resume).
 
 ### Language
 

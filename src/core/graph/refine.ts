@@ -48,7 +48,7 @@ export function makeRefiner(runtime: GraphRuntime) {
   return {
     refine(
       facts: PlanFacts,
-      request: { target: string; instruction: string }
+      request: { target: string; instruction: string; focus?: number }
     ): Promise<Map<number, string>> {
       return refineOutline(
         runtime,
@@ -56,6 +56,7 @@ export function makeRefiner(runtime: GraphRuntime) {
           ...facts,
           target: request.target,
           request: request.instruction,
+          focus: request.focus,
           language: language(facts),
           call: { role: "judge", temperature: "balanced" },
         },

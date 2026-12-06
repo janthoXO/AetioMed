@@ -548,6 +548,7 @@ export function createCaseGenerationService(
       );
     return {
       target: `the section "${heading}"`,
+      focus: entry.path[1] as number,
       instruction:
         entry.instruction ??
         "Write an alternative version of the target section with different concrete details; keep every other section consistent with it.",

@@ -40,16 +40,47 @@ export async function refineOutline(
     /** What the request is about, e.g. "the whole outline", "procedure 'Chest X-ray', part 1". */
     target: string;
     request: string;
+    /**
+     * The heading segment the request is about, when it is one section: its
+     * new body (or, for a heading over subsections, one of theirs) must be in
+     * the answer — a model otherwise "refines" its neighbours instead.
+     */
+    focus?: number | undefined;
     /** Language the plan's bodies are written in; new bodies too. */
     language: Language | undefined;
     call: { role: LlmRole; temperature: LlmTemperature };
   },
   context?: RequestContext
 ): Promise<Map<number, string>> {
-  const headings = sectionHeadings(input.plan);
+  // A heading over deeper ones (`## Anamnesis` over its `###` categories)
+  // has no body of its own: its text lives in the subsections. Offered, a
+  // model rewrites the whole section into the empty gap under it, duplicating
+  // every subsection as plain text.
+  const level = (text: string) => /^#*/.exec(text)![0].length;
+  const headings = sectionHeadings(input.plan).filter(
+    ({ index, heading }) =>
+      !input.plan[index + 2]?.fixed ||
+      level(input.plan[index + 2]!.text) <= level(heading)
+  );
   const heading = z.enum(
     headings.map((h) => h.heading) as [string, ...string[]]
   );
+  // The focused section, or the subsections under a focused heading.
+  const required =
+    input.focus === undefined
+      ? []
+      : headings.filter(
+          ({ index }) =>
+            index === input.focus ||
+            (index > input.focus! &&
+              !input.plan
+                .slice(input.focus! + 1, index)
+                .some(
+                  (s) =>
+                    s.fixed &&
+                    level(s.text) <= level(input.plan[input.focus!]!.text)
+                ))
+        );
   const schema = z.object({
     affected: z
       .array(z.object({ heading, why: z.string() }))
@@ -60,6 +91,14 @@ export async function refineOutline(
       .array(z.object({ heading, text: z.string() }))
       .describe(
         "The complete new body of every affected section, without its heading. Sections not listed stay exactly as they are."
+      )
+      .refine(
+        (sections) =>
+          required.length === 0 ||
+          sections.some((s) => required.some((r) => r.heading === s.heading)),
+        {
+          message: `The target section must be rewritten: include ${required.map((r) => `"${r.heading}"`).join(" or ")} in sections.`,
+        }
       ),
   });
 

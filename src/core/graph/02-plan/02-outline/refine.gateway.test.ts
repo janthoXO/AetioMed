@@ -60,4 +60,32 @@ describe("refineOutline", () => {
     });
     await expect(refineOutline(runtime, input)).rejects.toThrow();
   });
+
+  it("never offers a heading over subsections (its body is theirs)", async () => {
+    const { runtime } = runtimeAnswering({
+      affected: [],
+      sections: [{ heading: "## Anamnesis", text: "x" }],
+    });
+    await expect(refineOutline(runtime, input)).rejects.toThrow();
+  });
+
+  it("must rewrite the focused section, not only its neighbours", async () => {
+    const { runtime } = runtimeAnswering({
+      affected: [],
+      sections: [{ heading: "## Patient", text: "6, male." }],
+    });
+    await expect(
+      refineOutline(runtime, { ...input, focus: 9 })
+    ).rejects.toThrow();
+  });
+
+  it("takes a subsection for a focused heading over subsections", async () => {
+    const anamnesis = plan.findIndex((s) => s.text === "## Anamnesis");
+    const { runtime } = runtimeAnswering({
+      affected: [],
+      sections: [{ heading: "### Allergies", text: "None." }],
+    });
+    const r = await refineOutline(runtime, { ...input, focus: anamnesis });
+    expect(r.get(9)).toBe("None.");
+  });
 });

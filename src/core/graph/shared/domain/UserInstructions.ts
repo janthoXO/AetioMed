@@ -1,12 +1,12 @@
 import z from "zod";
-import { GenerationFlagSchema } from "./GenerationFlags.js";
-
-export const UserInstructionsKeySchema = GenerationFlagSchema.or(
-  z.literal("general")
-);
 
 export const UserInstructionsSchema = z
-  .partialRecord(UserInstructionsKeySchema, z.string())
-  .describe("Additional context for case generation");
+  .string()
+  .trim()
+  .min(1)
+  .max(4_000)
+  .describe(
+    "Additional instructions for case generation, free text in the request language. Absorbed into the plan only."
+  );
 
 export type UserInstructions = z.infer<typeof UserInstructionsSchema>;

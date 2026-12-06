@@ -16,7 +16,6 @@ import {
   generateCaseOutline as generateCaseOutlineGateway,
 } from "./gateway.js";
 import type { createTraceNode } from "@/core/graph/utils/nodeWrapper.js";
-import { renderUserInstructions } from "@/core/graph/shared/prompt/prompt.js";
 import type { GraphRuntime } from "@/core/graph/runtime.js";
 import {
   OutlineSegmentsSchema,
@@ -84,7 +83,7 @@ function makeGenerateCaseOutline(runtime: GraphRuntime) {
       state.difficulty,
       {
         recipe,
-        userInstructions: renderUserInstructions(state.userInstructions),
+        userInstructions: state.userInstructions,
         language: languageOf(state, runtime),
       },
       lgRuntime?.context
@@ -111,7 +110,7 @@ function makeOutlineEvaluate(runtime: GraphRuntime) {
       joinOutline(state.outlineSegments),
       state.difficulty,
       state.recipe,
-      renderUserInstructions(state.userInstructions),
+      state.userInstructions,
       lgRuntime?.context,
       languageOf(state, runtime)
     ).catch((error) => {
@@ -176,7 +175,6 @@ function makeOutlineRegenerate(runtime: GraphRuntime) {
         recipe: state.recipe,
         target: "the whole outline",
         request: `The outline was rejected by a reviewer. Revise only what is needed to address:\n${state.outlineFeedback.map((f, i) => `${i + 1}. ${f}`).join("\n")}`,
-        levels: ["outline"],
         language: languageOf(state, runtime),
         call: { role: "generator", temperature: "creative" },
       },
@@ -187,7 +185,7 @@ function makeOutlineRegenerate(runtime: GraphRuntime) {
       );
       throw error;
     });
-    const outlineSegments = [...revision.sections].reduce(
+    const outlineSegments = [...revision].reduce(
       (plan, [index, body]) => withSectionBody(plan, index, body),
       state.outlineSegments
     );

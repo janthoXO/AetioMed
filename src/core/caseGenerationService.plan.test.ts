@@ -19,6 +19,7 @@ import {
   type OutlineSegments,
 } from "@/core/graph/shared/outline/segments.js";
 import type { CaseGenerationRequest } from "@/api/index.js";
+import type { PlanFacts } from "@/core/graph/refine.js";
 import { decodeContext } from "@/core/generationContext.js";
 import { InMemoryOutlineHeadingCatalog } from "@/adapters/catalog/outlineHeadings/index.js";
 
@@ -52,8 +53,11 @@ const localized = (outline: OutlineSegments) => {
   );
 };
 
+const RECIPE = [{ source: "referral", class: "wrong" }] as const;
+
 type Fake = {
   graph: GraphAppContext;
+  refineCalls: { facts: PlanFacts; request: unknown }[];
   planCalls: PlanCaseInput[];
   renderCalls: RenderCaseInput[];
   translateCalls: { values: Record<string, string>; direction: string }[];
@@ -70,6 +74,7 @@ function fakeGraph(
   const planCalls: PlanCaseInput[] = [];
   const renderCalls: RenderCaseInput[] = [];
   const translateCalls: Fake["translateCalls"] = [];
+  const refineCalls: Fake["refineCalls"] = [];
   const sandwich = opts.sandwich ?? true;
 
   const graph = {
@@ -100,9 +105,22 @@ function fakeGraph(
       return {
         diagnosis: input.diagnosis,
         userInstructions: input.userInstructions,
-        outlineSegments: input.outline ?? opts.outline ?? OUTLINE,
-        outlineAccepted: input.outline ? true : (opts.accepted ?? true),
+        outlineSegments: opts.outline ?? OUTLINE,
+        outlineAccepted: opts.accepted ?? true,
+        recipe: [...RECIPE],
       };
+    },
+    refiner: {
+      async refine(facts: PlanFacts, request: unknown) {
+        refineCalls.push({ facts, request });
+        return new Map([[2, "refined body"]]);
+      },
+      async settle(facts: PlanFacts, sections: Map<number, string>) {
+        const plan = facts.plan.map((s, i) =>
+          sections.has(i) ? { ...s, text: sections.get(i)! } : s
+        );
+        return { plan, sections };
+      },
     },
     async renderCase(input: RenderCaseInput) {
       renderCalls.push(input);
@@ -123,13 +141,14 @@ function fakeGraph(
       : undefined,
   } as unknown as GraphAppContext;
 
-  return { graph, planCalls, renderCalls, translateCalls };
+  return { graph, planCalls, renderCalls, translateCalls, refineCalls };
 }
 
 function request(
   overrides: Partial<CaseGenerationRequest> = {}
 ): CaseGenerationRequest {
   return {
+    action: "generate",
     diagnosis: "Influenza",
     generationFlags: ["patient"],
     mode: "plan",
@@ -236,6 +255,7 @@ describe("normal mode", () => {
       mode: "normal",
       language: "de",
       plan: OUTLINE,
+      recipe: [...RECIPE],
     } satisfies PlanPayload);
     expect(fake.renderCalls[0]!.outlineSections).toEqual(
       outlineSections(OUTLINE)
@@ -256,85 +276,73 @@ describe("normal mode", () => {
   });
 });
 
-/** Continuation of a `planned` result: its context, optionally a plan. */
-function continuation(
-  planned: { context?: string | undefined },
+/** acceptPlan from a plan-mode stop: its context (cache), a plan. */
+function accept(
+  planned: { context?: string | undefined; plan?: OutlineSegments },
   overrides: Partial<CaseGenerationRequest> = {}
 ): CaseGenerationRequest {
   return {
+    action: "acceptPlan",
+    diagnosis: "Influenza",
+    generationFlags: ["patient"],
     language: "de",
-    context: planned.context!,
+    context: planned.context,
+    plan: planned.plan,
     ...overrides,
   } as CaseGenerationRequest;
 }
 
-describe("generation context (#272)", () => {
-  it("round-trips through encode/decode; garbage is INVALID_CONTEXT, 400", async () => {
+describe("generation context (#272): a cache, never required", () => {
+  it("a plan-mode stop returns the plan, its recipe and the plan cache", async () => {
     const fake = fakeGraph();
     const { service } = build(fake);
     const planned = await service.generate(request({ jobId: "ctx-1" }));
-    const context = decodeContext(planned.context!);
-    expect(context).toMatchObject({
-      v: 1,
-      diagnosis: { name: "Influenza" },
-      generationFlags: ["patient"],
-      fields: [],
-      plan: OUTLINE,
-    });
-    expect(context.localized!["2"]).toBe(planned.plan![2]!.text);
 
-    const bad = await service.generate(
-      continuation({ context: "bm90IGd6aXA=" }, { jobId: "ctx-2" })
-    );
-    expect(bad.error).toMatchObject({
-      code: "INVALID_CONTEXT",
-      statusCode: 400,
-    });
+    expect(planned.recipe).toEqual(RECIPE);
+    const cache = decodeContext(planned.context);
+    expect(cache.plan).toMatchObject({ language: "de" });
+    expect(cache.plan!.shown[2]).toBe(planned.plan![2]!.text);
+    expect(cache.plan!.working[2]).toBe(OUTLINE[2]!.text);
   });
 
-  it("context alone generates from the context's plan, no planning, diagnosis not resolved again", async () => {
+  it("a garbage context is ignored: the call still succeeds", async () => {
     const fake = fakeGraph();
     const { service } = build(fake);
-    const planned = await service.generate(request({ jobId: "ctx-3" }));
 
-    const result = await service.generate(continuation(planned));
+    const result = await service.generate(
+      request({ mode: "normal", context: "bm90IGd6aXA=" })
+    );
 
     expect(result.status).toBe("done");
-    expect(fake.planCalls).toHaveLength(1);
-    expect(fake.renderCalls[0]!.outlineSections).toEqual(
-      outlineSections(OUTLINE)
-    );
-    const done = decodeContext(result.context!);
-    expect(done.fields).toEqual(["patient"]);
-    expect(done.localized).toBeUndefined();
+    expect(decodeContext("bm90IGd6aXA=")).toEqual({ v: 2 });
   });
 
-  it("normal mode: done carries a context with the English plan and the generated fields", async () => {
+  it("generate without a plan cache for en: no cache entry", async () => {
     const fake = fakeGraph();
     const { service } = build(fake);
-    const result = await service.generate(request({ mode: "normal" }));
-    expect(decodeContext(result.context!)).toMatchObject({
-      plan: OUTLINE,
-      fields: ["patient"],
-    });
+    const result = await service.generate(
+      request({ language: "en", mode: "plan" })
+    );
+    expect(decodeContext(result.context)).toEqual({ v: 2 });
   });
 });
 
-describe("continuation, plan mode + sandwich on", () => {
-  it("an unedited plan comes back as the original English with no translate-in call", async () => {
+describe("acceptPlan, plan mode + sandwich on", () => {
+  it("an unedited plan with the cache: no translate-in call, English outline rendered", async () => {
     const fake = fakeGraph();
     const { service } = build(fake);
     const planned = await service.generate(request({ jobId: "cont-1" }));
     expect(planned.status).toBe("planned");
 
-    const result = await service.generate(
-      continuation(planned, { jobId: "cont-1", plan: planned.plan })
-    );
+    const result = await service.generate(accept(planned, { jobId: "cont-1" }));
 
     expect(result.status).toBe("done");
+    expect(result.case).toBeDefined();
     expect(
       fake.translateCalls.filter((c) => c.direction === "in")
     ).toHaveLength(0);
+    expect(fake.planCalls).toHaveLength(1);
+    expect(fake.renderCalls[0]!.generationFlags).toEqual(["patient"]);
     expect(fake.renderCalls[0]!.outlineSections).toEqual(
       outlineSections(OUTLINE)
     );
@@ -368,13 +376,11 @@ describe("continuation, plan mode + sandwich on", () => {
     // Fixed heading differing from the shown one forces translate-in.
     edited[1]!.text = "DE:## General (retyped)";
 
-    const result = await service.generate(
-      continuation(planned, { plan: edited })
-    );
+    const result = await service.generate(accept(planned, { plan: edited }));
 
     expect(result.status).toBe("done");
     const inCalls = fake.translateCalls.filter((c) => c.direction === "in");
-    // Only the two edited segments translated; rest from the context.
+    // Only the two edited segments translated; rest from the cache.
     expect(inCalls).toHaveLength(1);
     expect(inCalls[0]!.values).toEqual({
       "1": "DE:## General (retyped)",
@@ -385,7 +391,25 @@ describe("continuation, plan mode + sandwich on", () => {
     expect(fake.renderCalls[0]!.outlineSections).toEqual(
       outlineSections(expectedOutline)
     );
-    expect(decodeContext(result.context!).plan[1]!.text).toBe("## General");
+  });
+
+  it("without a context every non-empty segment is translated in", async () => {
+    const fake = fakeGraph();
+    const { service } = build(fake);
+    const planned = await service.generate(request({ jobId: "cont-3" }));
+
+    const result = await service.generate(
+      accept(planned, { context: undefined })
+    );
+
+    expect(result.status).toBe("done");
+    const inCalls = fake.translateCalls.filter((c) => c.direction === "in");
+    expect(inCalls).toHaveLength(1);
+    const nonEmpty = planned.plan!.flatMap((s, i) =>
+      s.text.trim() === "" ? [] : [String(i)]
+    );
+    expect(Object.keys(inCalls[0]!.values)).toEqual(nonEmpty);
+    expect(result.error).toBeUndefined();
   });
 
   it("a broken skeleton fails with INVALID_PLAN, 400", async () => {
@@ -397,9 +421,7 @@ describe("continuation, plan mode + sandwich on", () => {
     // unchanged, checkSkeleton rejects.
     const broken = planned.plan!.slice(0, 5);
 
-    const result = await service.generate(
-      continuation(planned, { plan: broken })
-    );
+    const result = await service.generate(accept(planned, { plan: broken }));
 
     expect(result.status).toBe("failed");
     expect(result.error).toMatchObject({
@@ -410,8 +432,8 @@ describe("continuation, plan mode + sandwich on", () => {
   });
 });
 
-describe("continuation, sandwich off", () => {
-  it("plan mode: the plan goes in untranslated, headings restored to English", async () => {
+describe("acceptPlan, sandwich off", () => {
+  it("the plan goes in untranslated, headings restored to English", async () => {
     const fake = fakeGraph({ sandwich: false });
     const translateSpy = vi.fn();
     fake.graph.translateOutline = translateSpy as never;
@@ -422,9 +444,7 @@ describe("continuation, sandwich off", () => {
     const edited = structuredClone(planned.plan!);
     edited[2]!.text = "Brustschmerz seit zwei Stunden.";
 
-    const result = await service.generate(
-      continuation(planned, { plan: edited })
-    );
+    const result = await service.generate(accept(planned, { plan: edited }));
 
     expect(result.status).toBe("done");
     expect(translateSpy).not.toHaveBeenCalled();
@@ -436,6 +456,50 @@ describe("continuation, sandwich off", () => {
   });
 });
 
+describe("refinePlan", () => {
+  it("passes recipe and userInstructions to the refiner and returns the plan with changed + recipe", async () => {
+    const fake = fakeGraph({ sandwich: false });
+    const { service } = build(fake);
+
+    const result = await service.generate({
+      action: "refinePlan",
+      diagnosis: "Influenza",
+      language: "en",
+      plan: OUTLINE,
+      section: 3,
+      instruction: "make it older",
+      recipe: [...RECIPE],
+      userInstructions: "keep it short",
+    } as CaseGenerationRequest);
+
+    expect(result.status).toBe("planned");
+    expect(result.recipe).toEqual(RECIPE);
+    expect(result.changed).toEqual([2]);
+    expect(result.plan![2]!.text).toBe("refined body");
+    const { facts, request: req } = fake.refineCalls[0]!;
+    expect(facts.recipe).toEqual(RECIPE);
+    expect(facts.userInstructions).toBe("keep it short");
+    expect(facts.diagnosis.name).toBe("Influenza");
+    expect(req).toMatchObject({ focus: 3, instruction: "make it older" });
+    expect(fake.renderCalls).toHaveLength(0);
+  });
+
+  it("a section index that is no heading fails with INVALID_PLAN", async () => {
+    const fake = fakeGraph({ sandwich: false });
+    const { service } = build(fake);
+
+    const result = await service.generate({
+      action: "refinePlan",
+      diagnosis: "Influenza",
+      language: "en",
+      plan: OUTLINE,
+      section: 2,
+    } as CaseGenerationRequest);
+
+    expect(result.error).toMatchObject({ code: "INVALID_PLAN" });
+  });
+});
+
 describe("jobId reuse across a plan stop", () => {
   it("the same jobId can be started again after a 'planned' stop", async () => {
     const fake = fakeGraph();
@@ -444,7 +508,7 @@ describe("jobId reuse across a plan stop", () => {
     expect(planned.status).toBe("planned");
 
     const result = await service.generate(
-      continuation(planned, { jobId: "reuse-1" })
+      accept(planned, { jobId: "reuse-1" })
     );
 
     expect(result.status).toBe("done");

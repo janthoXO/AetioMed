@@ -7,16 +7,10 @@ import {
   type OutlineSegments,
 } from "@/core/graph/shared/outline/segments.js";
 import { getRequestContext } from "@/core/graph/utils/context.js";
-import {
-  refineOutline,
-  type RefineLevel,
-  type Refinement,
-} from "@/core/graph/02-plan/02-outline/refine.gateway.js";
+import { refineOutline } from "@/core/graph/02-plan/02-outline/refine.gateway.js";
 import { evaluateOutline } from "@/core/graph/02-plan/02-outline/gateway.js";
 import type { Recipe } from "@/core/graph/02-plan/02-outline/recipe.js";
 import type { GraphRuntime } from "./runtime.js";
-
-export type { RefineLevel, Refinement };
 
 /** What every refiner call about one plan shares. */
 export type PlanFacts = {
@@ -26,6 +20,8 @@ export type PlanFacts = {
   diagnosis: Diagnosis;
   difficulty: Difficulty;
   recipe: Recipe;
+  /** The generate call's instructions: a refine keeps their intent. */
+  userInstructions?: string | undefined;
 };
 
 /** `plan` with `sections` (new bodies by heading index) applied, General re-frozen (#221). */
@@ -42,10 +38,10 @@ export function applySections(
 }
 
 /**
- * Refine (#272) over the plan graph's gateways, outside the compiled graphs:
- * `refine` picks a request's level and, at outline level, the changed
- * sections; `settle` applies them and runs the outline judge as a safety
- * net, with one section-replacement revision when it rejects.
+ * Plan-review comments (#272) over the plan graph's gateways, outside the
+ * compiled graphs: `refine` rewrites the sections a comment changes;
+ * `settle` applies them and runs the outline judge as a safety net, with
+ * one section-replacement revision when it rejects.
  */
 export function makeRefiner(runtime: GraphRuntime) {
   const language = (facts: PlanFacts) =>
@@ -54,19 +50,15 @@ export function makeRefiner(runtime: GraphRuntime) {
   return {
     refine(
       facts: PlanFacts,
-      request: {
-        target: string;
-        alts?: string[] | undefined;
-        instruction: string;
-        levels: RefineLevel[];
-      }
-    ): Promise<Refinement> {
+      request: { target: string; instruction: string; focus?: number }
+    ): Promise<Map<number, string>> {
       return refineOutline(
         runtime,
         {
           ...facts,
-          ...request,
+          target: request.target,
           request: request.instruction,
+          focus: request.focus,
           language: language(facts),
           call: { role: "judge", temperature: "balanced" },
         },
@@ -100,14 +92,13 @@ export function makeRefiner(runtime: GraphRuntime) {
           plan,
           target: "the whole outline",
           request: `A reviewer rejected the outline. Revise only what is needed to address:\n${[...verdict.reasons, verdict.suggestion ?? ""].filter(Boolean).join("\n")}`,
-          levels: ["outline"],
           language: language(facts),
           call: { role: "judge", temperature: "balanced" },
         },
         getRequestContext()
       );
-      // ponytail: one revision, then shown as is; the user reviews the proposal.
-      const merged = new Map([...sections, ...revision.sections]);
+      // ponytail: one revision, then shown as is; the reviewer judges the plan.
+      const merged = new Map([...sections, ...revision]);
       return { plan: applySections(facts.plan, merged), sections: merged };
     },
   };

@@ -1,0 +1,350 @@
+# Handwritten OpenAPI spec. Payloads $ref the schema files generated from Zod
+# (pnpm contracts:export); scripts/contracts.test.ts checks it against the real
+# routes/subjects and the schemas.
+openapi: 3.1.0
+info:
+  title: AetioMed REST API
+  version: 1.0.0
+  description: Handwritten. Payload schemas are generated from the Zod schemas in src/api/.
+paths:
+  /api/cases/generation:
+    post:
+      operationId: generate
+      summary: Generate a case, or (mode plan) only its plan
+      description: "One route per action; the body is that action's DTO and carries no action field. Same handler for all four: `Accept: application/json` (default) blocks and answers once."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: ./GenerateRequest.schema.json
+      responses:
+        "200":
+          description: The case, or a plan (plan-mode generate, refinePlan).
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: ./CaseGenerationResponse.schema.json
+                  - $ref: ./PlanPayload.schema.json
+            text/event-stream:
+              schema:
+                type: string
+                description: "Streamed when the request sends `Accept: text/event-stream`. Events: `accepted` (JobAcceptedEvent, before any node runs), `label` (LabelEvent), `plan` (PlanPayload, as soon as a plan exists; a plan-mode stream ends with it), then `result` (CaseGenerationResponse) or `error` (ErrorResponse). A `: ping` comment is sent every 15 s. A client disconnect cancels the job."
+        "400":
+          description: INVALID_REQUEST_BODY, INVALID_CONTEXT, diagnosis not found
+          content:
+            application/json:
+              schema:
+                $ref: ./ErrorResponse.schema.json
+        "409":
+          description: JOB_ALREADY_ACTIVE or JOB_ALREADY_COMPLETED
+          content:
+            application/json:
+              schema:
+                $ref: ./ErrorResponse.schema.json
+        "422":
+          description: "UNCHANGED: a refine produced nothing different"
+          content:
+            application/json:
+              schema:
+                $ref: ./ErrorResponse.schema.json
+        "499":
+          description: Cancelled; no body.
+        "500":
+          description: Generation failed
+          content:
+            application/json:
+              schema:
+                $ref: ./ErrorResponse.schema.json
+        "503":
+          description: ICD_UNAVAILABLE or MODEL_UNREACHABLE
+          content:
+            application/json:
+              schema:
+                $ref: ./ErrorResponse.schema.json
+    patch:
+      operationId: refineField
+      summary: Regenerate or refine fields, units or parts of a case
+      description: "One route per action; the body is that action's DTO and carries no action field. Same handler for all four: `Accept: application/json` (default) blocks and answers once."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: ./RefineFieldRequest.schema.json
+      responses:
+        "200":
+          description: The case, or a plan (plan-mode generate, refinePlan).
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: ./CaseGenerationResponse.schema.json
+                  - $ref: ./PlanPayload.schema.json
+            text/event-stream:
+              schema:
+                type: string
+                description: "Streamed when the request sends `Accept: text/event-stream`. Events: `accepted` (JobAcceptedEvent, before any node runs), `label` (LabelEvent), `plan` (PlanPayload, as soon as a plan exists; a plan-mode stream ends with it), then `result` (CaseGenerationResponse) or `error` (ErrorResponse). A `: ping` comment is sent every 15 s. A client disconnect cancels the job."
+        "400":
+          description: INVALID_REQUEST_BODY, INVALID_CONTEXT, diagnosis not found
+          content:
+            application/json:
+              schema:
+                $ref: ./ErrorResponse.schema.json
+        "409":
+          description: JOB_ALREADY_ACTIVE or JOB_ALREADY_COMPLETED
+          content:
+            application/json:
+              schema:
+                $ref: ./ErrorResponse.schema.json
+        "422":
+          description: "UNCHANGED: a refine produced nothing different"
+          content:
+            application/json:
+              schema:
+                $ref: ./ErrorResponse.schema.json
+        "499":
+          description: Cancelled; no body.
+        "500":
+          description: Generation failed
+          content:
+            application/json:
+              schema:
+                $ref: ./ErrorResponse.schema.json
+        "503":
+          description: ICD_UNAVAILABLE or MODEL_UNREACHABLE
+          content:
+            application/json:
+              schema:
+                $ref: ./ErrorResponse.schema.json
+  /api/cases/generation/plan:
+    post:
+      operationId: acceptPlan
+      summary: Generate the case from a reviewed plan
+      description: "One route per action; the body is that action's DTO and carries no action field. Same handler for all four: `Accept: application/json` (default) blocks and answers once."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: ./AcceptPlanRequest.schema.json
+      responses:
+        "200":
+          description: The case, or a plan (plan-mode generate, refinePlan).
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: ./CaseGenerationResponse.schema.json
+                  - $ref: ./PlanPayload.schema.json
+            text/event-stream:
+              schema:
+                type: string
+                description: "Streamed when the request sends `Accept: text/event-stream`. Events: `accepted` (JobAcceptedEvent, before any node runs), `label` (LabelEvent), `plan` (PlanPayload, as soon as a plan exists; a plan-mode stream ends with it), then `result` (CaseGenerationResponse) or `error` (ErrorResponse). A `: ping` comment is sent every 15 s. A client disconnect cancels the job."
+        "400":
+          description: INVALID_REQUEST_BODY, INVALID_CONTEXT, diagnosis not found
+          content:
+            application/json:
+              schema:
+                $ref: ./ErrorResponse.schema.json
+        "409":
+          description: JOB_ALREADY_ACTIVE or JOB_ALREADY_COMPLETED
+          content:
+            application/json:
+              schema:
+                $ref: ./ErrorResponse.schema.json
+        "422":
+          description: "UNCHANGED: a refine produced nothing different"
+          content:
+            application/json:
+              schema:
+                $ref: ./ErrorResponse.schema.json
+        "499":
+          description: Cancelled; no body.
+        "500":
+          description: Generation failed
+          content:
+            application/json:
+              schema:
+                $ref: ./ErrorResponse.schema.json
+        "503":
+          description: ICD_UNAVAILABLE or MODEL_UNREACHABLE
+          content:
+            application/json:
+              schema:
+                $ref: ./ErrorResponse.schema.json
+    patch:
+      operationId: refinePlan
+      summary: Refine one section of a plan
+      description: "One route per action; the body is that action's DTO and carries no action field. Same handler for all four: `Accept: application/json` (default) blocks and answers once."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: ./RefinePlanRequest.schema.json
+      responses:
+        "200":
+          description: The case, or a plan (plan-mode generate, refinePlan).
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: ./CaseGenerationResponse.schema.json
+                  - $ref: ./PlanPayload.schema.json
+            text/event-stream:
+              schema:
+                type: string
+                description: "Streamed when the request sends `Accept: text/event-stream`. Events: `accepted` (JobAcceptedEvent, before any node runs), `label` (LabelEvent), `plan` (PlanPayload, as soon as a plan exists; a plan-mode stream ends with it), then `result` (CaseGenerationResponse) or `error` (ErrorResponse). A `: ping` comment is sent every 15 s. A client disconnect cancels the job."
+        "400":
+          description: INVALID_REQUEST_BODY, INVALID_CONTEXT, diagnosis not found
+          content:
+            application/json:
+              schema:
+                $ref: ./ErrorResponse.schema.json
+        "409":
+          description: JOB_ALREADY_ACTIVE or JOB_ALREADY_COMPLETED
+          content:
+            application/json:
+              schema:
+                $ref: ./ErrorResponse.schema.json
+        "422":
+          description: "UNCHANGED: a refine produced nothing different"
+          content:
+            application/json:
+              schema:
+                $ref: ./ErrorResponse.schema.json
+        "499":
+          description: Cancelled; no body.
+        "500":
+          description: Generation failed
+          content:
+            application/json:
+              schema:
+                $ref: ./ErrorResponse.schema.json
+        "503":
+          description: ICD_UNAVAILABLE or MODEL_UNREACHABLE
+          content:
+            application/json:
+              schema:
+                $ref: ./ErrorResponse.schema.json
+  /api/cases/{jobId}:
+    delete:
+      operationId: cancel
+      summary: Cancel a job on any replica
+      parameters:
+        - name: jobId
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: ^[A-Za-z0-9_-]{1,128}$
+      responses:
+        "204":
+          description: Cancelled.
+        "400":
+          description: INVALID_JOB_ID
+          content:
+            application/json:
+              schema:
+                $ref: ./ErrorResponse.schema.json
+        "404":
+          description: "NOT_FOUND: no active generation (never started or finished)"
+          content:
+            application/json:
+              schema:
+                $ref: ./ErrorResponse.schema.json
+        "504":
+          description: "UPSTREAM_TIMEOUT: the owning replica did not answer"
+          content:
+            application/json:
+              schema:
+                $ref: ./ErrorResponse.schema.json
+  /api/cases/{jobId}/labels:
+    get:
+      operationId: labels
+      summary: Watch a job's progress (SSE)
+      description: "Events: `connected`, `label` (LabelEvent), `complete` (JobCompleteEvent). Never carries the case."
+      parameters:
+        - name: jobId
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: ^[A-Za-z0-9_-]{1,128}$
+      responses:
+        "200":
+          description: Event stream.
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        "400":
+          description: INVALID_JOB_ID
+          content:
+            application/json:
+              schema:
+                $ref: ./ErrorResponse.schema.json
+        "404":
+          description: "NOT_FOUND: no job with this jobId"
+          content:
+            application/json:
+              schema:
+                $ref: ./ErrorResponse.schema.json
+        "504":
+          description: UPSTREAM_TIMEOUT
+          content:
+            application/json:
+              schema:
+                $ref: ./ErrorResponse.schema.json
+  /api/procedures:
+    get:
+      summary: Procedure catalogue
+      responses:
+        "200":
+          description: ProcedureCatalog
+          content:
+            application/json:
+              schema:
+                $ref: ./ProcedureCatalog.schema.json
+  /api/features:
+    get:
+      summary: Enabled features
+      responses:
+        "200":
+          description: Features
+          content:
+            application/json:
+              schema:
+                $ref: ./Features.schema.json
+  /api/allowedLlms:
+    get:
+      summary: Allowed LLMs
+      responses:
+        "200":
+          description: AllowedLlms
+          content:
+            application/json:
+              schema:
+                $ref: ./AllowedLlms.schema.json
+  /api/graph:
+    get:
+      summary: Compiled graph topology
+      responses:
+        "200":
+          description: GraphStructure
+          content:
+            application/json:
+              schema:
+                $ref: ./GraphStructure.schema.json
+  /api/health:
+    get:
+      summary: Liveness
+      responses:
+        "200":
+          description: Health
+          content:
+            application/json:
+              schema:
+                $ref: ./Health.schema.json

@@ -1,6 +1,6 @@
 {
   "title": "JobAcceptedEvent",
-  "description": "SSE `event: accepted` on POST /api/cases; NATS cases.progress.<jobId>.accepted.",
+  "description": "SSE `event: accepted` on a generation route; NATS cases.progress.<jobId>.accepted.",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "type": "object",
   "properties": {

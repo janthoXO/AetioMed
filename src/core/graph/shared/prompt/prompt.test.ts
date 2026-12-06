@@ -5,7 +5,6 @@ import {
   buildPrompt,
   buildSystemPrompt,
   boundLanguage,
-  renderUserInstructions,
   section,
   summarizeValidationError,
 } from "./prompt.js";
@@ -36,26 +35,6 @@ describe("section", () => {
   it("returns undefined for an empty body so it composes with buildPrompt", () => {
     expect(section("Header", "")).toBeUndefined();
     expect(section("Header", undefined)).toBeUndefined();
-  });
-});
-
-describe("renderUserInstructions", () => {
-  it("renders each entry as a key: value line", () => {
-    expect(renderUserInstructions({ tone: "formal", length: "short" })).toBe(
-      "tone: formal\nlength: short"
-    );
-  });
-
-  it("filters out falsy values", () => {
-    expect(
-      renderUserInstructions({ tone: "formal", length: undefined, note: "" })
-    ).toBe("tone: formal");
-  });
-
-  it("returns undefined when there is nothing to render", () => {
-    expect(renderUserInstructions(undefined)).toBeUndefined();
-    expect(renderUserInstructions({})).toBeUndefined();
-    expect(renderUserInstructions({ a: undefined, b: "" })).toBeUndefined();
   });
 });
 

@@ -1,11 +1,15 @@
 // Shared request/response Zod schemas for both transports (rest, nats).
 
 export {
-  makeCaseGenerationRequestSchema,
+  makeCaseGenerationRequestSchemas,
+  parseCaseGenerationRequest,
+  ACTIONS,
+  type Action,
+  type CaseGenerationRequestSchemas,
   type CaseGenerationRequest,
-  type FirstCallRequest,
-  type ContinuationRequest,
+  type RequestOf,
   type Regenerate,
+  type Target,
   CasePathSchema,
 } from "./CaseGenerationRequest.js";
 

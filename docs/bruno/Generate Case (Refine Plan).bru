@@ -1,0 +1,50 @@
+meta {
+  name: Generate Case (Refine Plan)
+  type: http
+  seq: 15
+}
+
+patch {
+  url: {{base_url}}/api/cases/generation/plan
+  body: json
+  auth: inherit
+}
+
+body:json {
+  // Plan review: rewrite one section. `section` is the index of its fixed
+  // heading segment in `plan` (3 = "## Patient"); absent `instruction` asks
+  // for an alternative. `recipe` is the one the plan came with, `userInstructions`
+  // those of the generate call. Answers `planned` with the revised plan and
+  // `changed` (heading indices of the sections that changed).
+  {
+    "diagnosis": "diabetes",
+    "language": "de",
+    "context": "{{context}}",
+    "section": 3,
+    "instruction": "Patientin ist 72 Jahre alt",
+    "recipe": {{recipe}},
+    "userInstructions": "Ältere Patientin, ländliche Hausarztpraxis",
+    "plan": [
+      { "fixed": false, "text": "" },
+      { "fixed": true, "text": "## Allgemein\n\n…" },
+      { "fixed": false, "text": "" },
+      { "fixed": true, "text": "## Patient" },
+      { "fixed": false, "text": "…" },
+      { "fixed": true, "text": "## Hauptbeschwerde" },
+      { "fixed": false, "text": "…" },
+      { "fixed": true, "text": "## Anamnese" },
+      { "fixed": false, "text": "…" },
+      { "fixed": true, "text": "## Untersuchungen" },
+      { "fixed": false, "text": "" }
+    ]
+  }
+}
+
+vars:post-response {
+  context: res.body.context
+}
+
+settings {
+  encodeUrl: true
+  timeout: 0
+}

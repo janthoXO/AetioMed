@@ -1,6 +1,8 @@
-// Writes the API's JSON Schemas to contracts/, for clients to generate their types from.
+// Writes the API's JSON Schemas to contracts/*.schema.json, for clients to generate their types from.
 // Zod stays the source of truth; rerun after changing a wire schema.
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+// contracts/openapi.yaml and asyncapi.yaml are handwritten and never touched here;
+// scripts/contracts.test.ts checks them against the real routes and these schemas.
+import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { z } from "zod";
 import { ConfigSchema } from "@/core/graph/config.js";
 import {
@@ -9,7 +11,8 @@ import {
   ErrorResponseSchema,
   HealthSchema,
   JobStatusReplySchema,
-  makeCaseGenerationRequestSchema,
+  makeCaseGenerationRequestSchemas,
+  ACTIONS,
 } from "@/api/index.js";
 import { PlanPayloadSchema } from "@/core/caseGenerationService.js";
 import {
@@ -32,15 +35,21 @@ const config = ConfigSchema.parse({
 });
 
 // name -> [schema, where it travels]
+// One request DTO per action; `icd` only picks a refine's message/path, which JSON Schema does not carry.
+const requestSchemas = makeCaseGenerationRequestSchemas(config, { icd: false });
 const contracts: Record<string, [z.ZodType, string]> = {
-  CaseGenerationRequest: [
-    // `icd` only picks a refine's message/path, which JSON Schema does not carry.
-    makeCaseGenerationRequestSchema(config, { icd: false }),
-    "Body of POST /api/cases; NATS cases.request.generate (jobId required there).",
-  ],
+  ...Object.fromEntries(
+    ACTIONS.map((a) => [
+      `${a[0]!.toUpperCase()}${a.slice(1)}Request`,
+      [
+        requestSchemas[a],
+        `Body of the \`${a}\` action: see openapi.yaml for its REST route, asyncapi.yaml for its NATS subject (jobId required there).`,
+      ] as [z.ZodType, string],
+    ])
+  ),
   CaseGenerationResponse: [
     CaseGenerationResponseSchema,
-    "Case or error: POST /api/cases 200 / SSE `event: result`; NATS cases.result.<jobId>.",
+    "Case or error: a generation route's 200 / SSE `event: result`; NATS cases.result.<jobId>.",
   ],
   ErrorResponse: [
     ErrorResponseSchema,
@@ -48,11 +57,11 @@ const contracts: Record<string, [z.ZodType, string]> = {
   ],
   PlanPayload: [
     PlanPayloadSchema,
-    "Plan-mode POST /api/cases 200; SSE `event: plan`; NATS cases.plan.<jobId>.",
+    "Plan-mode a generation route's 200; SSE `event: plan`; NATS cases.plan.<jobId>.",
   ],
   JobAcceptedEvent: [
     JobAcceptedEventSchema,
-    "SSE `event: accepted` on POST /api/cases; NATS cases.progress.<jobId>.accepted.",
+    "SSE `event: accepted` on a generation route; NATS cases.progress.<jobId>.accepted.",
   ],
   LabelEvent: [
     LabelEventSchema,
@@ -77,12 +86,13 @@ const contracts: Record<string, [z.ZodType, string]> = {
   Health: [HealthSchema, "GET /api/health."],
 };
 
-// Wipe first: a removed contract must not linger.
-rmSync("contracts", { recursive: true, force: true });
-mkdirSync("contracts");
+// A removed contract must not linger; the handwritten specs stay.
+mkdirSync("contracts", { recursive: true });
+for (const f of readdirSync("contracts"))
+  if (f.endsWith(".schema.json")) rmSync(`contracts/${f}`);
 for (const [name, [schema, description]] of Object.entries(contracts)) {
   // Request: "input" — what a client sends, defaulted fields optional. Rest: what the server sends.
-  const io = name === "CaseGenerationRequest" ? "input" : "output";
+  const io = name.endsWith("Request") ? "input" : "output";
   writeFileSync(
     `contracts/${name}.schema.json`,
     JSON.stringify(

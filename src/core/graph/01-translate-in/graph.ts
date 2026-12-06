@@ -30,12 +30,7 @@ export function makeTranslateUserInstructions(runtime: GraphRuntime) {
   ): Promise<{ userInstructions: UserInstructions } | undefined> {
     const language = requiredTargetLanguage();
 
-    if (
-      !state.userInstructions ||
-      Object.keys(state.userInstructions).length === 0
-    ) {
-      return undefined;
-    }
+    if (!state.userInstructions) return undefined;
 
     const userInstructions = await translateUserInstructionsToEnglish(
       runtime,

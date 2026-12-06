@@ -1,6 +1,6 @@
 {
   "title": "CaseGenerationResponse",
-  "description": "Case or error: POST /api/cases 200 / SSE `event: result`; NATS cases.result.<jobId>.",
+  "description": "Case or error: a generation route's 200 / SSE `event: result`; NATS cases.result.<jobId>.",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "anyOf": [
     {
@@ -217,13 +217,6 @@
                   ]
                 }
               },
-              "how": {
-                "type": "string",
-                "enum": [
-                  "rerolled",
-                  "refined"
-                ]
-              },
               "changedParts": {
                 "type": "array",
                 "items": {
@@ -435,7 +428,6 @@
             },
             "required": [
               "path",
-              "how",
               "value"
             ],
             "additionalProperties": false

@@ -36,55 +36,56 @@ const input = {
 describe("refineOutline", () => {
   it("maps heading names back to segment indices", async () => {
     const { runtime } = runtimeAnswering({
-      level: "outline",
-      why: "age",
       affected: [{ heading: "### Allergies", why: "child" }],
       sections: [
         { heading: "## Patient", text: "6, male." },
         { heading: "### Allergies", text: "None." },
       ],
     });
-    const r = await refineOutline(runtime, { ...input, levels: ["outline"] });
+    const r = await refineOutline(runtime, input);
     expect(plan[3]!.text).toBe("## Patient");
     expect(plan[9]!.text).toBe("### Allergies");
-    expect(r.sections).toEqual(
+    expect(r).toEqual(
       new Map([
         [3, "6, male."],
         [9, "None."],
       ])
     );
-    expect(r.affected).toEqual([{ index: 9, why: "child" }]);
   });
 
-  it("rejects a heading not in the plan and a level not allowed (grammar)", async () => {
-    for (const answer of [
-      {
-        level: "outline",
-        why: "",
-        affected: [],
-        sections: [{ heading: "## Diagnosis", text: "x" }],
-      },
-      { level: "render", why: "", affected: [], sections: [] },
-    ]) {
-      const { runtime } = runtimeAnswering(answer);
-      await expect(
-        refineOutline(runtime, { ...input, levels: ["outline", "plan"] })
-      ).rejects.toThrow();
-    }
-  });
-
-  it("below outline level: no sections, whatever the model wrote", async () => {
+  it("rejects a heading not in the plan (grammar)", async () => {
     const { runtime } = runtimeAnswering({
-      level: "plan",
-      why: "codes only",
-      affected: [{ heading: "## Patient", why: "x" }],
-      sections: [{ heading: "## Patient", text: "x" }],
+      affected: [],
+      sections: [{ heading: "## Diagnosis", text: "x" }],
     });
-    const r = await refineOutline(runtime, {
-      ...input,
-      levels: ["outline", "plan"],
+    await expect(refineOutline(runtime, input)).rejects.toThrow();
+  });
+
+  it("never offers a heading over subsections (its body is theirs)", async () => {
+    const { runtime } = runtimeAnswering({
+      affected: [],
+      sections: [{ heading: "## Anamnesis", text: "x" }],
     });
-    expect(r).toMatchObject({ level: "plan", affected: [] });
-    expect(r.sections.size).toBe(0);
+    await expect(refineOutline(runtime, input)).rejects.toThrow();
+  });
+
+  it("must rewrite the focused section, not only its neighbours", async () => {
+    const { runtime } = runtimeAnswering({
+      affected: [],
+      sections: [{ heading: "## Patient", text: "6, male." }],
+    });
+    await expect(
+      refineOutline(runtime, { ...input, focus: 9 })
+    ).rejects.toThrow();
+  });
+
+  it("takes a subsection for a focused heading over subsections", async () => {
+    const anamnesis = plan.findIndex((s) => s.text === "## Anamnesis");
+    const { runtime } = runtimeAnswering({
+      affected: [],
+      sections: [{ heading: "### Allergies", text: "None." }],
+    });
+    const r = await refineOutline(runtime, { ...input, focus: anamnesis });
+    expect(r.get(9)).toBe("None.");
   });
 });

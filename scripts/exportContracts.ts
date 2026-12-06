@@ -1,6 +1,8 @@
-// Writes the API's JSON Schemas to contracts/, for clients to generate their types from.
+// Writes the API's JSON Schemas to contracts/*.schema.json, for clients to generate their types from.
 // Zod stays the source of truth; rerun after changing a wire schema.
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+// contracts/openapi.yaml and asyncapi.yaml are handwritten and never touched here;
+// scripts/contracts.test.ts checks them against the real routes and these schemas.
+import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { z } from "zod";
 import { ConfigSchema } from "@/core/graph/config.js";
 import {
@@ -12,7 +14,6 @@ import {
   makeCaseGenerationRequestSchemas,
   ACTIONS,
 } from "@/api/index.js";
-import { REQUEST_DTO, buildAsyncApi, buildOpenApi } from "./contractDocs.js";
 import { PlanPayloadSchema } from "@/core/caseGenerationService.js";
 import {
   JobAcceptedEventSchema,
@@ -39,10 +40,10 @@ const requestSchemas = makeCaseGenerationRequestSchemas(config, { icd: false });
 const contracts: Record<string, [z.ZodType, string]> = {
   ...Object.fromEntries(
     ACTIONS.map((a) => [
-      REQUEST_DTO[a],
+      `${a[0]!.toUpperCase()}${a.slice(1)}Request`,
       [
         requestSchemas[a],
-        `Body of the \`${a}\` action: see openapi.json for its REST route, asyncapi.json for its NATS subject (jobId required there).`,
+        `Body of the \`${a}\` action: see openapi.yaml for its REST route, asyncapi.yaml for its NATS subject (jobId required there).`,
       ] as [z.ZodType, string],
     ])
   ),
@@ -85,9 +86,10 @@ const contracts: Record<string, [z.ZodType, string]> = {
   Health: [HealthSchema, "GET /api/health."],
 };
 
-// Wipe first: a removed contract must not linger.
-rmSync("contracts", { recursive: true, force: true });
-mkdirSync("contracts");
+// A removed contract must not linger; the handwritten specs stay.
+mkdirSync("contracts", { recursive: true });
+for (const f of readdirSync("contracts"))
+  if (f.endsWith(".schema.json")) rmSync(`contracts/${f}`);
 for (const [name, [schema, description]] of Object.entries(contracts)) {
   // Request: "input" — what a client sends, defaulted fields optional. Rest: what the server sends.
   const io = name.endsWith("Request") ? "input" : "output";
@@ -99,11 +101,4 @@ for (const [name, [schema, description]] of Object.entries(contracts)) {
       2
     ) + "\n"
   );
-}
-
-for (const [file, doc] of [
-  ["openapi.json", buildOpenApi()],
-  ["asyncapi.json", buildAsyncApi()],
-] as const) {
-  writeFileSync(`contracts/${file}`, JSON.stringify(doc, null, 2) + "\n");
 }

@@ -15,7 +15,7 @@ pnpm lint:fix     # eslint --fix
 pnpm format       # prettier --write src (markdown, package.json, workflows and scripts/ are not covered)
 pnpm format:check # prettier --check src
 pnpm graph:export # export LangGraph diagrams as SVGs (scripts/exportGraphs.ts)
-pnpm contracts:export # write JSON Schemas of src/api/ plus openapi.json (REST) and asyncapi.json (NATS) to contracts/ (CI fails when stale)
+pnpm contracts:export # write JSON Schemas of src/api/ to contracts/*.schema.json (CI fails when stale); openapi.yaml/asyncapi.yaml there are handwritten
 pnpm db:generate  # drizzle-kit generate — regenerate SQL migrations in drizzle/
 ```
 
@@ -251,7 +251,10 @@ holds the shared request/response Zod schemas. **Every shape that crosses the pr
 is a Zod schema** — inbound or outbound, REST, SSE or NATS, including replies from another replica
 (parsed, never cast); core-owned ones (`PlanPayloadSchema`, the job events, `GraphStructureSchema`,
 the read model's) live next to their type, transport-only ones in `src/api/`.
-`scripts/exportContracts.ts` lists them all and writes `contracts/`; CI fails when it is stale.
+`scripts/exportContracts.ts` lists them all and writes `contracts/*.schema.json`; CI fails when
+they are stale. `contracts/openapi.yaml` and `asyncapi.yaml` are **handwritten**, their payloads
+`$ref` those schemas, and `scripts/contracts.test.ts` checks them against the real Express routes
+and NATS subjects (both directions) and the schema files.
 
 The typed **`EventBus`** (`src/core/event-bus.ts`) is kept — it genuinely decouples the label
 and OTel channels from the graph. Modules augment its `EventMap` interface via TypeScript

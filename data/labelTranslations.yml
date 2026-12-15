@@ -2,22 +2,22 @@
 # on demand by the AI warm-up and cached in-memory only (not written back here).
 de:
   Resolving medical basis: Medizinische Grundlage wird ermittelt
-  Generating case outline: Fallübersicht wird generiert
-  Evaluating case outline: Fallübersicht wird geprüft
-  Regenerating case outline: Fallübersicht wird überarbeitet
-  Generating patient: Patient wird generiert
-  Planning chief complaint: Hauptbeschwerde wird geplant
-  Rendering chief complaint content: Inhalt der Hauptbeschwerde wird gerendert
+  Generating case outline: Plan wird erstellt
+  Evaluating case outline: Plan wird geprüft
+  Regenerating case outline: Plan wird überarbeitet
+  Generating patient: Patient:in wird erstellt
+  Planning chief complaint: Vorstellungsgrund wird geplant
+  Rendering chief complaint content: Vorstellungsgrund wird geschrieben
   Planning anamnesis: Anamnese wird geplant
-  Rendering anamnesis content: Anamnese-Inhalt wird gerendert
+  Rendering anamnesis content: Anamnese wird geschrieben
   Assembling case fields: Fall wird zusammengestellt
   Choosing next procedure: Nächste Untersuchung wird ausgewählt
   Planning procedure results: Untersuchungsergebnisse werden geplant
-  Bridging workup to diagnosis: Untersuchungen werden zur Diagnose überführt
-  Rendering procedure results: Untersuchungsergebnisse werden gerendert
+  Bridging workup to diagnosis: Bestätigende Untersuchungen werden gewählt
+  Rendering procedure results: Untersuchungsergebnisse werden geschrieben
   Translating procedure names and anamnesis categories: Untersuchungsnamen und Anamnesekategorien werden übersetzt
   Translating case text to target language: Falltext wird in die Zielsprache übersetzt
-  Merging translated case: Übersetzter Fall wird zusammengeführt
-  Translating user instructions to English: Benutzeranweisungen werden ins Englische übersetzt
-  Translating case outline: Fallskizze wird übersetzt
-  Translating reviewed outline to English: Überarbeitete Fallskizze wird ins Englische übersetzt
+  Merging translated case: Übersetzung wird zusammengeführt
+  Translating user instructions to English: Anweisungen werden übersetzt
+  Translating case outline: Plan wird übersetzt
+  Translating reviewed outline to English: Überarbeiteter Plan wird übersetzt

@@ -370,7 +370,9 @@ below. `ProceduresRepo.getProcedureTree()` replaces the old flat `getEffectivePr
 — the bare name, prefixed by parent categories (`X-ray > Thorax`) only while it collides —
 computed once from the full catalogue so a label stays the same as ordered procedures are
 excluded. The prompt shows the tree with each leaf listed by its label; a pick is a flat list of
-labels, at least one (`z.array(z.literal(labels)).min(1)`), and `assemble()` maps each label back
+labels, at least one and at most `PICK_MAX` (20; `z.array(z.literal(labels)).min(1).max(PICK_MAX)` —
+unbounded, Gemma under vLLM's guided decoding never closed the array), written **after** the
+step's `reasoning` (before it, the list ran on through one category), and `assemble()` maps each label back
 to its `ProcedureRef` through a lookup table — labels are built, never split. A tree-shaped
 grammar (`{ procedures?, categories?: { <name>: … } }`) used to be the pick: every level had to be
 optional, so `{}` was valid, and a model that skipped the `categories` level had its whole pick

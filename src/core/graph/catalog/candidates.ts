@@ -50,6 +50,16 @@ function shortestUniqueLabels(tree: ProcedureCatalogTree): Map<string, string> {
  * freeform (no catalogue; the model invents names, refs come back at the root).
  * A pick is a flat, non-empty list of labels.
  */
+/**
+ * Most procedures one pick orders. An unbounded array never has to end: a
+ * looping model (Gemma under vLLM's guided decoding) fills it until the
+ * context runs out. maxItems is enforced while decoding by vLLM, OpenAI and
+ * Gemini; one key per label would be exact but is not portable (OpenAI strict
+ * wants every key, hundreds of tokens per step) and freeform has no labels.
+ * ponytail: a fixed cap; a pick that truly needs more orders it next step.
+ */
+export const PICK_MAX = 20;
+
 export class ProcedureCandidatesImpl implements ProcedureCandidates {
   /** From the full catalogue, so labels stay stable across `exclude`. */
   private readonly labels: Map<string, string>;
@@ -106,6 +116,7 @@ export class ProcedureCandidatesImpl implements ProcedureCandidates {
       return z
         .array(ProcedureSchema)
         .min(1)
+        .max(PICK_MAX)
         .describe("one or more mutually independent procedures to order now");
     }
     // Names the bad value: the default lists every label and gets truncated
@@ -117,6 +128,7 @@ export class ProcedureCandidatesImpl implements ProcedureCandidates {
     return z
       .array(label)
       .min(1)
+      .max(PICK_MAX)
       .describe("one or more exact procedure labels from the catalogue");
   }
 
@@ -126,6 +138,7 @@ export class ProcedureCandidatesImpl implements ProcedureCandidates {
     return z
       .array(z.string())
       .min(1)
+      .max(PICK_MAX)
       .describe("one or more exact procedure labels from the catalogue");
   }
 

@@ -270,10 +270,13 @@ export function revisionSection(revision: {
     .join("\n");
   const focus =
     revision.focus === undefined
-      ? `Re-plan this unit to fulfil the request, staying consistent with the outline sections above. A part that needs no change must come back exactly as it is: same position, same kind of part, and its alt copied word for word even if written in another language. Change a part only where its facts or its split must change; a text part stating a fact you change must change with it.`
-      : `The request is about part ${revision.focus} only. Plan exactly ${revision.current.length} parts: part ${revision.focus} re-planned to fulfil the request, as the same kind of part (same MIME), staying consistent with the outline sections above; every other part exactly as it is, its alt copied word for word.`;
+      ? `Re-plan this unit to fulfil the request: at least one part must change. A part the request does not concern comes back exactly as it is: same position, same kind of part, and its alt copied word for word even if written in another language. A text part stating a fact you change must change with it.`
+      : `The request is about part ${revision.focus} only. Plan exactly ${revision.current.length} parts: part ${revision.focus} re-planned to fulfil the request, so it must change, as the same kind of part (same MIME); every other part exactly as it is, its alt copied word for word.`;
+  // The planner's own rules bind it to the outline sections; a refine is the
+  // author changing exactly that, so the request must win.
+  const precedence = `The request comes from the case author and overrides the outline sections and the rules above about which facts to use: where they conflict, follow the request (add, drop, reword or reframe what it asks for), and keep everything it does not touch consistent with the sections.`;
   return section(
     "Revision request",
-    `This unit currently has these parts:\n${parts}\n\nThe case author asks: ${revision.instruction}\n\n${focus}${revision.rejected ? `\n\nYour previous attempt was rejected: ${revision.rejected}` : ""}`
+    `This unit currently has these parts:\n${parts}\n\nThe case author asks: ${revision.instruction}\n\n${precedence} ${focus}${revision.rejected ? `\n\nYour previous attempt was rejected: ${revision.rejected}` : ""}`
   );
 }

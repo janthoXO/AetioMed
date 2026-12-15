@@ -203,10 +203,14 @@ function makeActions(config: Config) {
     refinePlan: z.object({
       ...base,
       plan: planSchema.describe("The plan as the reviewer has it now."),
-      section: index.describe(
-        "The section to refine: index of its fixed heading segment."
-      ),
-      instruction,
+      instruction: z
+        .string()
+        .trim()
+        .min(1)
+        .max(4_000)
+        .describe(
+          "What to change, in the request language. Notes under a line repeating a heading line of `plan` (e.g. `## Patient`) are about that section, and it is rewritten; text outside any heading is about the plan as a whole. The refiner decides which other sections must change with it."
+        ),
       userInstructions: UserInstructionsSchema.optional().describe(
         "The generate call's instructions: the refine keeps their intent."
       ),

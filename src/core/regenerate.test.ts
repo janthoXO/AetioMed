@@ -254,6 +254,35 @@ describe("unit path", () => {
     expect(result.status).toBe("failed");
     expect(result.error).toMatchObject({ code: "UNCHANGED", statusCode: 422 });
     expect(f.render).not.toHaveBeenCalled();
+    expect(f.planUnit).toHaveBeenCalledTimes(2);
+  });
+
+  it("nothing changed once: told so, the retry's change goes through", async () => {
+    const f = fake();
+    f.planUnit
+      .mockResolvedValueOnce([planned(T0, "a0"), planned(IMG, "a1")])
+      .mockResolvedValueOnce([planned(T0, "new"), planned(IMG, "a1")]);
+    const { result } = await regen(
+      f,
+      [{ path: ["anamnesis", "Allergien"], instruction: "x" }],
+      { language: "de" }
+    );
+    expect(result.status).toBe("done");
+    expect(result.pieces![0]).toMatchObject({ changedParts: [0] });
+    const second = f.planUnit.mock.calls[1] as unknown[];
+    expect(JSON.stringify(second)).toContain("returned the parts unchanged");
+  });
+
+  it("part path, focused part unchanged twice: UNCHANGED", async () => {
+    const f = fake();
+    f.planUnit.mockResolvedValue([planned(T0, "a0"), planned(IMG, "a1")]);
+    const { result } = await regen(
+      f,
+      [{ path: ["anamnesis", "Allergien", 0], instruction: "x" }],
+      { language: "de" }
+    );
+    expect(result.error).toMatchObject({ code: "UNCHANGED", statusCode: 422 });
+    expect(f.planUnit).toHaveBeenCalledTimes(2);
   });
 
   it("a unit not in target: INVALID_PATH, 400", async () => {

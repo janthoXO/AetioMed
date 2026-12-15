@@ -40,6 +40,20 @@ export class InvalidPathError extends AppError {
   }
 }
 
+/** The planner changed nothing, also when told so once. */
+class UnchangedError extends AppError {
+  /** What the planner is told on its retry. */
+  readonly feedback =
+    "you returned the parts unchanged, but the author asks for a change: change what the request asks for.";
+  constructor() {
+    super(
+      "The planner kept every part as it is; try a more specific instruction",
+      "UNCHANGED",
+      422
+    );
+  }
+}
+
 /** The planner left the part path (count or MIME changed) on every attempt. */
 class OffPathError extends AppError {
   constructor(why: string) {
@@ -231,7 +245,7 @@ async function regenerateUnit(
   const { key, parts } = unitOf(graph, inputs.target, unitPath);
   const field = MODALITY_FIELD[unitPath[0] as PartsField];
   const { rerolls } = graph;
-  const plan = (rejected?: string) =>
+  const plan = (previous?: Error) =>
     rerolls.planUnit(key, {
       diagnosis: inputs.diagnosis,
       outlineSections: inputs.sections,
@@ -239,7 +253,10 @@ async function regenerateUnit(
         instruction,
         current: parts,
         focus,
-        rejected,
+        rejected:
+          previous instanceof UnchangedError
+            ? previous.feedback
+            : previous?.message,
       }),
     });
 
@@ -249,7 +266,7 @@ async function regenerateUnit(
       throw new InvalidPathError([...unitPath, focus], "no such part");
     const request = await retry(
       async (_attempt, previous) => {
-        const planned = await plan(previous?.message);
+        const planned = await plan(previous);
         if (planned.length !== parts.length)
           throw new OffPathError(
             `planned ${planned.length} parts, the unit has ${parts.length}: keep every part`
@@ -259,6 +276,7 @@ async function regenerateUnit(
           throw new OffPathError(
             `part ${focus} must stay ${target.type}, was planned as ${mime ?? planned[focus]!.provider}`
           );
+        if (planned[focus]!.alt === target.alt) throw new UnchangedError();
         return planned[focus]!;
       },
       1,
@@ -269,21 +287,25 @@ async function regenerateUnit(
     return { path: [...unitPath, focus], value: part! };
   }
 
-  const planned = await plan();
-  if (planned.length !== parts.length)
-    return { path: unitPath, value: await rerolls.render(field, planned) };
-  const changed = planned.flatMap((p, i) =>
-    p.alt === parts[i]!.alt &&
-    rerolls.mimeOf(field, p.provider) === parts[i]!.type
-      ? []
-      : [i]
+  const { planned, changed } = await retry(
+    async (_attempt, previous) => {
+      const planned = await plan(previous);
+      if (planned.length !== parts.length) return { planned, changed: null };
+      const changed = planned.flatMap((p, i) =>
+        p.alt === parts[i]!.alt &&
+        rerolls.mimeOf(field, p.provider) === parts[i]!.type
+          ? []
+          : [i]
+      );
+      if (changed.length === 0) throw new UnchangedError();
+      return { planned, changed };
+    },
+    1,
+    0,
+    (error) => graph.runtime.log.info(`[Regenerate] ${error.message}`)
   );
-  if (changed.length === 0)
-    throw new AppError(
-      "The planner kept every part as it is; try a more specific instruction",
-      "UNCHANGED",
-      422
-    );
+  if (!changed)
+    return { path: unitPath, value: await rerolls.render(field, planned) };
   return {
     path: unitPath,
     value: await rerolls.render(

@@ -466,8 +466,8 @@ describe("refinePlan", () => {
       diagnosis: "Influenza",
       language: "en",
       plan: OUTLINE,
-      section: 3,
-      instruction: "make it older",
+      instruction:
+        "Keep it plausible.\n\n## Patient\nmake it older\n\n  ## procedures  \nmore labs",
       recipe: [...RECIPE],
       userInstructions: "keep it short",
     } as CaseGenerationRequest);
@@ -480,23 +480,25 @@ describe("refinePlan", () => {
     expect(facts.recipe).toEqual(RECIPE);
     expect(facts.userInstructions).toBe("keep it short");
     expect(facts.diagnosis.name).toBe("Influenza");
-    expect(req).toMatchObject({ focus: 3, instruction: "make it older" });
+    // Named by its heading line (trimmed, any case): Patient and Procedures.
+    expect(req).toMatchObject({ focus: [3, 9] });
+    expect(req.instruction).toContain("make it older");
     expect(fake.renderCalls).toHaveLength(0);
   });
 
-  it("a section index that is no heading fails with INVALID_PLAN", async () => {
+  it("a comment naming no heading requires no section", async () => {
     const fake = fakeGraph({ sandwich: false });
     const { service } = build(fake);
 
-    const result = await service.generate({
+    await service.generate({
       action: "refinePlan",
       diagnosis: "Influenza",
       language: "en",
       plan: OUTLINE,
-      section: 2,
+      instruction: "less obvious, Patient older",
     } as CaseGenerationRequest);
 
-    expect(result.error).toMatchObject({ code: "INVALID_PLAN" });
+    expect(fake.refineCalls[0]!.request.focus).toEqual([]);
   });
 });
 

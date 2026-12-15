@@ -150,11 +150,16 @@ call, `resolveDiagnosis`), `language`, `difficulty`, `llmConfig`, `jobId` and an
   normal mode (`status: "done"`). A whole-outline reroll is gone: it is a `generate` in plan mode.
 - `acceptPlan` — `generationFlags`, `plan` (the reviewer's, possibly edited): generates the case
   from it, no planning.
-- `refinePlan` — `plan`, `section` (heading segment index), `instruction?`, `userInstructions?`,
-  `recipe?`: the outline refiner (`02-outline/refine.gateway.ts`) names sections by heading line
-  (`## Patient`, an enum built from the plan) mapped back to the index in code (`sectionHeadings`),
-  then `graph/refine.ts`'s `settle` applies them and runs the outline judge (one
-  section-replacement revision on reject); comes back `planned` with `changed` and the recipe.
+- `refinePlan` — `plan`, `instruction` (one review comment for the whole plan),
+  `userInstructions?`, `recipe?`: the comment may put notes under heading lines copied from the
+  plan; each section so named must be rewritten (`namedSections` → the refiner's `focus`), the
+  refiner picks what else changes. Its answer is an object with one key per heading line
+  (`## Patient`, built from the plan, mapped back to the index in code by `sectionHeadings`), each
+  a new body or `null` for unchanged — an array of sections made Gemma loop under vLLM's guided
+  decoding; a body sent back identical counts as unchanged, so untouched sections stay
+  byte-identical and the plan cache skips re-translating them. Then `graph/refine.ts`'s `settle`
+  applies them and runs the outline judge (one section-replacement revision on reject, told to
+  keep the author's note); comes back `planned` with `changed` and the recipe.
 - `refineField` — see below.
 
 The **recipe** (#216) travels with the plan: `PlanPayload` carries a required `recipe`, the client

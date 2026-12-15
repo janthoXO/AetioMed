@@ -199,7 +199,7 @@ describe("consumeCaseGenerateMessage", () => {
       },
       refinePlan: {
         diagnosis: "Influenza",
-        section: 1,
+        instruction: "x",
         plan: [
           { fixed: false, text: "" },
           { fixed: true, text: "## General" },

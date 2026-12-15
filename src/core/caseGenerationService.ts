@@ -494,11 +494,16 @@ export function createCaseGenerationService(
         recipe,
         userInstructions: req.userInstructions,
       };
-      const sections = await graph.refiner.refine(
+      const sections = await graph.refiner.refine(facts, {
+        target: "the whole outline",
+        instruction: req.instruction,
+        focus: namedSections(req.plan, req.instruction),
+      });
+      const settled = await graph.refiner.settle(
         facts,
-        sectionRequest(plan, req.section, req.instruction)
+        sections,
+        req.instruction
       );
-      const settled = await graph.refiner.settle(facts, sections);
       return planStop(
         settled.plan,
         recipe,
@@ -507,23 +512,17 @@ export function createCaseGenerationService(
     }
   }
 
-  /** A plan-review comment on one section; without instruction, "an alternative". */
-  function sectionRequest(
-    plan: OutlineSegments,
-    section: number,
-    instruction: string | undefined
-  ) {
-    const heading = sectionHeadings(plan).find(
-      (h) => h.index === section
-    )?.heading;
-    if (!heading) throw new InvalidPlanError(`No section at index ${section}`);
-    return {
-      target: `the section "${heading}"`,
-      focus: section,
-      instruction:
-        instruction ??
-        "Write an alternative version of the target section with different concrete details; keep every other section consistent with it.",
-    };
+  /**
+   * Heading segments the reviewer's comment puts notes under: a line of it
+   * repeating a heading line of the plan as they have it (localized). Indices
+   * are positional, so they hold for the working plan too.
+   */
+  function namedSections(plan: OutlineSegments, instruction: string) {
+    const key = (line: string) => line.trim().toLowerCase();
+    const lines = new Set(instruction.split("\n").map(key));
+    return sectionHeadings(plan)
+      .filter((h) => lines.has(key(h.heading)))
+      .map((h) => h.index);
   }
 
   function errorResult(jobId: string, error: unknown): CaseGenerationResult {

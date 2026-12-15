@@ -904,7 +904,7 @@ describe("one route per action", () => {
   const bodies = {
     generate: {},
     acceptPlan: { plan },
-    refinePlan: { plan, section: 1 },
+    refinePlan: { plan, instruction: "x" },
     refineField: { regenerate: [{ path: ["chiefComplaint"] }] },
   };
 

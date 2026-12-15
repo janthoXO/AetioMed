@@ -67,11 +67,14 @@ describe("CaseGenerationRequest — one schema per action", () => {
       schemas.refinePlan.safeParse({
         diagnosis: "Influenza",
         plan,
-        section: 1,
         instruction: "x",
         recipe: [],
       }).success
     ).toBe(true);
+    // One comment for the whole plan: no instruction, no refine.
+    expect(
+      schemas.refinePlan.safeParse({ diagnosis: "Influenza", plan }).success
+    ).toBe(false);
   });
 
   it("a non-canonical plan fails with the canonical-shape message", () => {

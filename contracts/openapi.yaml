@@ -176,7 +176,7 @@ paths:
                 $ref: ./ErrorResponse.schema.json
     patch:
       operationId: refinePlan
-      summary: Refine one section of a plan
+      summary: Refine a plan from one review comment
       description: "One route per action; the body is that action's DTO and carries no action field. Same handler for all four: `Accept: application/json` (default) blocks and answers once."
       requestBody:
         required: true

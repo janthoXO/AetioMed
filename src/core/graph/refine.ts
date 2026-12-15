@@ -50,7 +50,7 @@ export function makeRefiner(runtime: GraphRuntime) {
   return {
     refine(
       facts: PlanFacts,
-      request: { target: string; instruction: string; focus?: number }
+      request: { target: string; instruction: string; focus?: number[] }
     ): Promise<Map<number, string>> {
       return refineOutline(
         runtime,
@@ -68,7 +68,9 @@ export function makeRefiner(runtime: GraphRuntime) {
 
     async settle(
       facts: PlanFacts,
-      sections: Map<number, string>
+      sections: Map<number, string>,
+      /** The author's note the sections realise: the revision must keep it. */
+      instruction: string
     ): Promise<{ plan: OutlineSegments; sections: Map<number, string> }> {
       const plan = applySections(facts.plan, sections);
       const verdict = await evaluateOutline(
@@ -91,7 +93,9 @@ export function makeRefiner(runtime: GraphRuntime) {
           ...facts,
           plan,
           target: "the whole outline",
-          request: `A reviewer rejected the outline. Revise only what is needed to address:\n${[...verdict.reasons, verdict.suggestion ?? ""].filter(Boolean).join("\n")}`,
+          // The judge never saw the author's note: without it, the revision
+          // reverts exactly what the author asked for.
+          request: `A reviewer rejected the outline. Revise only what is needed to address:\n${[...verdict.reasons, verdict.suggestion ?? ""].filter(Boolean).join("\n")}\n\nThe outline realises this note of the case author, which must stay realised: resolve the reviewer's points another way, never by undoing it.\n"""\n${instruction}\n"""`,
           language: language(facts),
           call: { role: "judge", temperature: "balanced" },
         },

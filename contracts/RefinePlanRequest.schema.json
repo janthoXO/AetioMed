@@ -101,17 +101,11 @@
       },
       "description": "The plan as the reviewer has it now."
     },
-    "section": {
-      "type": "integer",
-      "minimum": 0,
-      "maximum": 9007199254740991,
-      "description": "The section to refine: index of its fixed heading segment."
-    },
     "instruction": {
-      "description": "Refine: what to change, in the request language. Absent: reroll, an alternative from the same inputs.",
       "type": "string",
       "minLength": 1,
-      "maxLength": 4000
+      "maxLength": 4000,
+      "description": "What to change, in the request language. Notes under a line repeating a heading line of `plan` (e.g. `## Patient`) are about that section, and it is rewritten; text outside any heading is about the plan as a whole. The refiner decides which other sections must change with it."
     },
     "userInstructions": {
       "description": "The generate call's instructions: the refine keeps their intent.",
@@ -159,6 +153,6 @@
   },
   "required": [
     "plan",
-    "section"
+    "instruction"
   ]
 }

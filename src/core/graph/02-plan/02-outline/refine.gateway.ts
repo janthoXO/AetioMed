@@ -43,11 +43,11 @@ export async function refineOutline(
     target: string;
     request: string;
     /**
-     * The heading segment the request is about, when it is one section: its
-     * new body (or, for a heading over subsections, one of theirs) must be in
-     * the answer — a model otherwise "refines" its neighbours instead.
+     * Heading segments the request names: each one's new body (or, for a
+     * heading over subsections, one of theirs) must be in the answer — a
+     * model otherwise "refines" its neighbours instead.
      */
-    focus?: number | undefined;
+    focus?: number[] | undefined;
     /** Language the plan's bodies are written in; new bodies too. */
     language: Language | undefined;
     call: { role: LlmRole; temperature: LlmTemperature };
@@ -64,45 +64,55 @@ export async function refineOutline(
       !input.plan[index + 2]?.fixed ||
       level(input.plan[index + 2]!.text) <= level(heading)
   );
-  const heading = z.enum(
-    headings.map((h) => h.heading) as [string, ...string[]]
+  // Per named section: itself, or the subsections under a named heading.
+  const required = (input.focus ?? []).map((focus) =>
+    headings.filter(
+      ({ index }) =>
+        index === focus ||
+        (index > focus &&
+          !input.plan
+            .slice(focus + 1, index)
+            .some(
+              (s) => s.fixed && level(s.text) <= level(input.plan[focus]!.text)
+            ))
+    )
   );
-  // The focused section, or the subsections under a focused heading.
-  const required =
-    input.focus === undefined
-      ? []
-      : headings.filter(
-          ({ index }) =>
-            index === input.focus ||
-            (index > input.focus! &&
-              !input.plan
-                .slice(input.focus! + 1, index)
-                .some(
-                  (s) =>
-                    s.fixed &&
-                    level(s.text) <= level(input.plan[input.focus!]!.text)
-                ))
-        );
-  const schema = z.object({
-    affected: z
-      .array(z.object({ heading, why: z.string() }))
-      .describe(
-        "Written FIRST: every section whose facts must change for the outline to stay consistent, with what changes in it."
-      ),
-    sections: z
-      .array(z.object({ heading, text: z.string() }))
-      .describe(
-        "The complete new body of every affected section, without its heading. Sections not listed stay exactly as they are."
+  // Current body of a heading segment: a frozen General carries its body in
+  // the heading segment itself (#221), every other one in the segment after.
+  const bodyOf = (index: number) => {
+    const text = input.plan[index]!.text;
+    return text.includes("\n")
+      ? text.slice(text.indexOf("\n") + 1).trim()
+      : (input.plan[index + 1]?.text ?? "").trim();
+  };
+  const changed = (index: number, text: string | null): text is string =>
+    text !== null && text.trim() !== bodyOf(index);
+  // One nullable key per heading, not an array of { heading, text }: every
+  // section at most once by construction, and the output has a fixed size.
+  // An array lets a model repeat items until the context runs out (seen with
+  // Gemma under vLLM guided decoding).
+  const schema = z
+    .object(
+      Object.fromEntries(
+        headings.map((h) => [
+          h.heading,
+          z
+            .string()
+            .nullable()
+            .describe(
+              "The complete new body of this section, without its heading, or null if it stays exactly as it is."
+            ),
+        ])
       )
-      .refine(
-        (sections) =>
-          required.length === 0 ||
-          sections.some((s) => required.some((r) => r.heading === s.heading)),
-        {
-          message: `The target section must be rewritten: include ${required.map((r) => `"${r.heading}"`).join(" or ")} in sections.`,
-        }
-      ),
-  });
+    )
+    .superRefine((sections, ctx) => {
+      for (const options of required)
+        if (!options.some((r) => changed(r.index, sections[r.heading] ?? null)))
+          ctx.addIssue({
+            code: "custom",
+            message: `The request names this section, so it must be rewritten: give a new body for ${options.map((r) => `"${r.heading}"`).join(" or ")}.`,
+          });
+    });
 
   const system = buildSystemPrompt(
     input.language,
@@ -112,11 +122,11 @@ export async function refineOutline(
     ),
     section(
       "Rules",
-      `- Change only what the request needs. A section you do not list stays byte-identical.
-- List affected sections first, then rewrite exactly those: a change in one section (e.g. the patient's age) often forces changes in others (anamnesis, procedure results). Missing one leaves the case inconsistent.
+      `- Change only what the request needs. A section given as null stays byte-identical.
+- For every section give its complete new body, or null when it stays as it is: a change in one section (e.g. the patient's age) often forces changes in others (anamnesis, procedure results). Missing one leaves the case inconsistent.
 - General holds the teaching design (hallmarks, distractors, the diagnostic label placed); update it when the design changes. Patient, Chief complaint and Anamnesis state facts only, no pedagogical labels; Procedures is the results strategy.
 - Keep the diagnostic label below realised exactly, and never name the diagnosis in Patient, Chief complaint or Anamnesis.
-- Name sections by their heading exactly as given.
+- The request may put notes under heading lines of the outline (possibly in another language): notes under a heading are about that section; text outside any heading is about the outline as a whole.
 - Return ONLY the JSON object.`
     ),
     section(
@@ -164,6 +174,10 @@ export async function refineOutline(
       )
   );
 
-  const indexOf = new Map(headings.map((h) => [h.heading, h.index]));
-  return new Map(result.sections.map((s) => [indexOf.get(s.heading)!, s.text]));
+  return new Map(
+    headings.flatMap(({ index, heading }) => {
+      const text = result[heading] ?? null;
+      return changed(index, text) ? [[index, text] as const] : [];
+    })
+  );
 }

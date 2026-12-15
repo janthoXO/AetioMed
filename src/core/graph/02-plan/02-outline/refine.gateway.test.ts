@@ -33,15 +33,22 @@ const input = {
   call: { role: "judge" as const, temperature: "balanced" as const },
 };
 
+/** A full answer: every offered heading, null unless given. */
+const headings = [
+  "## General",
+  "## Patient",
+  "## Chief complaint",
+  "### Allergies",
+  "## Procedures",
+];
+const answer = (changed: Record<string, string>) =>
+  Object.fromEntries(headings.map((h) => [h, changed[h] ?? null]));
+
 describe("refineOutline", () => {
-  it("maps heading names back to segment indices", async () => {
-    const { runtime } = runtimeAnswering({
-      affected: [{ heading: "### Allergies", why: "child" }],
-      sections: [
-        { heading: "## Patient", text: "6, male." },
-        { heading: "### Allergies", text: "None." },
-      ],
-    });
+  it("maps heading keys back to segment indices", async () => {
+    const { runtime } = runtimeAnswering(
+      answer({ "## Patient": "6, male.", "### Allergies": "None." })
+    );
     const r = await refineOutline(runtime, input);
     expect(plan[3]!.text).toBe("## Patient");
     expect(plan[9]!.text).toBe("### Allergies");
@@ -53,39 +60,48 @@ describe("refineOutline", () => {
     );
   });
 
-  it("rejects a heading not in the plan (grammar)", async () => {
-    const { runtime } = runtimeAnswering({
-      affected: [],
-      sections: [{ heading: "## Diagnosis", text: "x" }],
-    });
-    await expect(refineOutline(runtime, input)).rejects.toThrow();
+  it("offers one key per section, never a heading over subsections", async () => {
+    const { runtime, structured } = runtimeAnswering(answer({}));
+    await refineOutline(runtime, input);
+    const schema = structured.mock.calls[0]![2] as { shape: object };
+    expect(Object.keys(schema.shape)).toEqual(headings);
   });
 
-  it("never offers a heading over subsections (its body is theirs)", async () => {
-    const { runtime } = runtimeAnswering({
-      affected: [],
-      sections: [{ heading: "## Anamnesis", text: "x" }],
-    });
-    await expect(refineOutline(runtime, input)).rejects.toThrow();
+  it("treats a body sent back unchanged as untouched", async () => {
+    const { runtime } = runtimeAnswering(
+      answer({ "## Patient": ` ${plan[4]!.text} `, "### Allergies": "None." })
+    );
+    const r = await refineOutline(runtime, input);
+    expect([...r.keys()]).toEqual([9]);
   });
 
   it("must rewrite the focused section, not only its neighbours", async () => {
-    const { runtime } = runtimeAnswering({
-      affected: [],
-      sections: [{ heading: "## Patient", text: "6, male." }],
-    });
+    const { runtime } = runtimeAnswering(answer({ "## Patient": "6, male." }));
     await expect(
-      refineOutline(runtime, { ...input, focus: 9 })
+      refineOutline(runtime, { ...input, focus: [9] })
+    ).rejects.toThrow();
+  });
+
+  it("a focused section sent back unchanged is not rewritten", async () => {
+    const { runtime } = runtimeAnswering(
+      answer({ "### Allergies": plan[10]!.text })
+    );
+    await expect(
+      refineOutline(runtime, { ...input, focus: [9] })
+    ).rejects.toThrow();
+  });
+
+  it("every named section must be rewritten", async () => {
+    const { runtime } = runtimeAnswering(answer({ "## Patient": "6, male." }));
+    await expect(
+      refineOutline(runtime, { ...input, focus: [3, 9] })
     ).rejects.toThrow();
   });
 
   it("takes a subsection for a focused heading over subsections", async () => {
     const anamnesis = plan.findIndex((s) => s.text === "## Anamnesis");
-    const { runtime } = runtimeAnswering({
-      affected: [],
-      sections: [{ heading: "### Allergies", text: "None." }],
-    });
-    const r = await refineOutline(runtime, { ...input, focus: anamnesis });
+    const { runtime } = runtimeAnswering(answer({ "### Allergies": "None." }));
+    const r = await refineOutline(runtime, { ...input, focus: [anamnesis] });
     expect(r.get(9)).toBe("None.");
   });
 });

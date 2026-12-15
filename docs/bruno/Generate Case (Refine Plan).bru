@@ -11,17 +11,16 @@ patch {
 }
 
 body:json {
-  // Plan review: rewrite one section. `section` is the index of its fixed
-  // heading segment in `plan` (3 = "## Patient"); absent `instruction` asks
-  // for an alternative. `recipe` is the one the plan came with, `userInstructions`
-  // those of the generate call. Answers `planned` with the revised plan and
+  // Plan review: one comment for the whole plan. Notes under a line repeating
+  // a heading line of `plan` are about that section (it is rewritten); the
+  // refiner picks what else must change. `recipe` is the one the plan came
+  // with, `userInstructions` those of the generate call. Answers `planned` with the revised plan and
   // `changed` (heading indices of the sections that changed).
   {
     "diagnosis": "diabetes",
     "language": "de",
     "context": "{{context}}",
-    "section": 3,
-    "instruction": "Patientin ist 72 Jahre alt",
+    "instruction": "Weniger offensichtlich.\n\n## Patient\nPatientin ist 72 Jahre alt",
     "recipe": {{recipe}},
     "userInstructions": "Ältere Patientin, ländliche Hausarztpraxis",
     "plan": [

@@ -66,16 +66,6 @@ export function renderForPrompt(value: unknown): string {
   return stringifyYaml(value, { lineWidth: 0 }).trimEnd();
 }
 
-/** User instructions as `key: value` lines; undefined when empty. */
-export function renderUserInstructions(
-  userInstructions: Partial<Record<string, string>> | undefined
-): string | undefined {
-  if (!userInstructions) return undefined;
-  const entries = Object.entries(userInstructions).filter(([, v]) => !!v);
-  if (entries.length === 0) return undefined;
-  return entries.map(([key, value]) => `${key}: ${value}`).join("\n");
-}
-
 // ─── Schema rendering ─────────────────────────────────────────────────────────
 
 /**
@@ -260,4 +250,33 @@ function renderIssuePath(path: (string | number)[] | undefined): string {
 
 function truncate(text: string, maxLength: number): string {
   return text.length <= maxLength ? text : `${text.slice(0, maxLength)}…`;
+}
+
+/**
+ * Regenerate (#272) appended to a unit planner's prompt: the unit's current
+ * parts (MIME + `alt`, as the case holds them now), the author's request,
+ * and the part pointed at. A part path keeps the part count; code holds the
+ * rest (`core/regenerate.ts`): only the focused part is rendered.
+ */
+export function revisionSection(revision: {
+  instruction: string;
+  current: { type: string; alt: string }[];
+  focus?: number | undefined;
+  /** Why the previous attempt was rejected. */
+  rejected?: string | undefined;
+}): string | undefined {
+  const parts = revision.current
+    .map((p, i) => `${i}. ${p.type}\n   alt: ${p.alt}`)
+    .join("\n");
+  const focus =
+    revision.focus === undefined
+      ? `Re-plan this unit to fulfil the request: at least one part must change. A part the request does not concern comes back exactly as it is: same position, same kind of part, and its alt copied word for word even if written in another language. A text part stating a fact you change must change with it.`
+      : `The request is about part ${revision.focus} only. Plan exactly ${revision.current.length} parts: part ${revision.focus} re-planned to fulfil the request, so it must change, as the same kind of part (same MIME); every other part exactly as it is, its alt copied word for word.`;
+  // The planner's own rules bind it to the outline sections; a refine is the
+  // author changing exactly that, so the request must win.
+  const precedence = `The request comes from the case author and overrides the outline sections and the rules above about which facts to use: where they conflict, follow the request (add, drop, reword or reframe what it asks for), and keep everything it does not touch consistent with the sections.`;
+  return section(
+    "Revision request",
+    `This unit currently has these parts:\n${parts}\n\nThe case author asks: ${revision.instruction}\n\n${precedence} ${focus}${revision.rejected ? `\n\nYour previous attempt was rejected: ${revision.rejected}` : ""}`
+  );
 }

@@ -16,7 +16,10 @@ import {
   refLabel,
   type ProcedureTree,
 } from "./ProcedureTree.js";
-import { ProcedureCandidatesImpl } from "@/core/graph/catalog/candidates.js";
+import {
+  PICK_MAX,
+  ProcedureCandidatesImpl,
+} from "@/core/graph/catalog/candidates.js";
 
 const catalogue: ProcedureTree<{ name: string }> = {
   procedures: [{ name: "Blood pressure" }],
@@ -116,6 +119,17 @@ describe("ProcedureCandidatesImpl over a tree", () => {
   it("rejects an empty pick and an unknown label", () => {
     expect(candidates.grammar().safeParse([]).success).toBe(false);
     expect(candidates.grammar().safeParse(["Invented"]).success).toBe(false);
+  });
+
+  it("caps a pick, catalogue and freeform: a looping model must end", () => {
+    const many = (n: number) => Array<string>(n).fill("Blood pressure");
+    expect(candidates.grammar().safeParse(many(PICK_MAX)).success).toBe(true);
+    expect(candidates.grammar().safeParse(many(PICK_MAX + 1)).success).toBe(
+      false
+    );
+    const freeform = new ProcedureCandidatesImpl(undefined).grammar();
+    const names = (n: number) => Array(n).fill({ name: "X" });
+    expect(freeform.safeParse(names(PICK_MAX + 1)).success).toBe(false);
   });
 
   it("prefixes a colliding name with parent categories until it is unique", () => {

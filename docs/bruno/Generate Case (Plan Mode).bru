@@ -5,21 +5,24 @@ meta {
 }
 
 post {
-  url: {{base_url}}/api/cases
+  url: {{base_url}}/api/cases/generation
   body: json
   auth: inherit
 }
 
 body:json {
   // Stops once the outline exists and hands it back in the request
-  // language, instead of generating the case. The generator keeps nothing
-  // of this call: the response's `context` (saved to the `context` var)
-  // carries it, send it back with "Generate Case (Continue Plan)".
+  // language (`plan`), with its `recipe`, instead of generating the case.
+  // The generator keeps nothing of this call. Store `recipe` with the plan
+  // and send it on "Refine Plan"; `context` is an optional cache, send it
+  // back with the next call about this plan to save translation work.
+  // `userInstructions` is one string.
   {
     "jobId": "{{jobId}}",
     "diagnosis": "diabetes",
     "mode": "plan",
     "language": "de",
+    "userInstructions": "Ältere Patientin, ländliche Hausarztpraxis",
     "generationFlags": [
       "patient",
       "chiefComplaint",
@@ -31,6 +34,7 @@ body:json {
 
 vars:post-response {
   context: res.body.context
+  recipe: res.body.recipe
 }
 
 settings {

@@ -1,8 +1,11 @@
 import { describe, it, expect } from "vitest";
+import { ACTIONS } from "@/api/index.js";
 import { RetentionPolicy } from "@nats-io/jetstream";
 import {
   subjectMatches,
-  REQUEST_SUBJECT,
+  REQUEST_SUBJECTS,
+  requestSubject,
+  actionOfSubject,
   resultSubject,
   progressSubject,
   cancelSubject,
@@ -33,8 +36,12 @@ describe("subjectMatches", () => {
   });
 
   it("matches an exact subject", () => {
-    expect(subjectMatches(REQUEST_SUBJECT, REQUEST_SUBJECT)).toBe(true);
-    expect(subjectMatches(REQUEST_SUBJECT, "cases.request.other")).toBe(false);
+    expect(
+      subjectMatches("cases.request.generate", "cases.request.generate")
+    ).toBe(true);
+    expect(
+      subjectMatches("cases.request.generate", "cases.request.other")
+    ).toBe(false);
   });
 
   it("does not match when lengths differ", () => {
@@ -47,7 +54,10 @@ describe("subjectMatches", () => {
 
 describe("no stream captures another channel's subjects", () => {
   const sampleSubjects: Record<string, string> = {
-    request: REQUEST_SUBJECT,
+    request: requestSubject("generate"),
+    requestAccept: requestSubject("acceptPlan"),
+    requestRefinePlan: requestSubject("refinePlan"),
+    requestRefineField: requestSubject("refineField"),
     result: resultSubject("j1"),
     plan: planSubject("j1"),
     progressLabel: progressSubject("j1", "label"),
@@ -71,7 +81,7 @@ describe("no stream captures another channel's subjects", () => {
       const matches = REQUESTS_STREAM.subjects.some((filter) =>
         subjectMatches(filter, subject)
       );
-      expect([label, matches]).toEqual([label, label === "request"]);
+      expect([label, matches]).toEqual([label, label.startsWith("request")]);
     }
   });
 
@@ -112,6 +122,27 @@ describe("no stream captures another channel's subjects", () => {
         }
       }
     }
+  });
+});
+
+describe("request subjects, one per action", () => {
+  it("each action has its own subject, all captured by the request filter", () => {
+    expect(ACTIONS.map(requestSubject)).toEqual([
+      "cases.request.generate",
+      "cases.request.acceptPlan",
+      "cases.request.refinePlan",
+      "cases.request.refineField",
+    ]);
+    for (const a of ACTIONS) {
+      expect(subjectMatches(REQUEST_SUBJECTS, requestSubject(a))).toBe(true);
+    }
+  });
+
+  it("actionOfSubject reads the last token, undefined for an unknown one", () => {
+    for (const a of ACTIONS) {
+      expect(actionOfSubject(requestSubject(a))).toBe(a);
+    }
+    expect(actionOfSubject("cases.request.bogus")).toBeUndefined();
   });
 });
 

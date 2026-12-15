@@ -183,7 +183,6 @@ export function decodeCase(wire: CaseWire): Case {
  */
 export const CasePieceWireSchema = z.object({
   path: z.array(z.union([z.string(), z.number().int().min(0)])),
-  how: z.enum(["rerolled", "refined"]),
   changedParts: z.array(z.number().int().min(0)).optional(),
   value: z.union([
     PatientSchema,

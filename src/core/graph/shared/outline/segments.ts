@@ -338,17 +338,6 @@ export function sectionHeadings(
   );
 }
 
-/** Body of the section headed at `index`: General's frozen body (#221) and the editable segment after. */
-export function sectionBody(segments: OutlineSegments, index: number): string {
-  const head = segments[index]!.text;
-  const frozen = head.includes("\n")
-    ? head.slice(head.indexOf("\n")).trim()
-    : "";
-  return [frozen, segments[index + 1]?.text ?? ""]
-    .filter((text) => text !== "")
-    .join("\n\n");
-}
-
 /**
  * `segments` with the section headed at `index` rewritten: body into the
  * editable segment after it, heading alone. Re-freeze General with
@@ -366,15 +355,4 @@ export function withSectionBody(
         ? { fixed: false, text: body.trim() }
         : s
   );
-}
-
-/** Case field a section's facts feed; `undefined` for General (background only). */
-export function fieldOfSection(
-  heading: string
-): "patient" | "chiefComplaint" | "anamnesis" | "procedures" | undefined {
-  if (heading.startsWith(CATEGORY_PREFIX)) return "anamnesis";
-  const key = (
-    Object.keys(OUTLINE_SECTIONS) as (keyof typeof OUTLINE_SECTIONS)[]
-  ).find((k) => SECTION_PREFIX + OUTLINE_SECTIONS[k] === heading);
-  return key === "general" ? undefined : key;
 }

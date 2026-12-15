@@ -16,42 +16,16 @@ function fakeRuntime(responseJson: string): GraphRuntime {
 }
 
 describe("translateUserInstructionsToEnglish", () => {
-  it("translates every value, keyed by the instructions' own keys (not by text)", async () => {
+  it("translates the instructions string", async () => {
     const runtime = fakeRuntime(
-      JSON.stringify({
-        general: "Keep it simple.",
-        procedures: "Order only obligatory tests.",
-      })
+      JSON.stringify({ instructions: "Keep it simple." })
     );
 
     const result = await translateUserInstructionsToEnglish(runtime, {
-      userInstructions: {
-        general: "Halte es einfach.",
-        procedures: "Bestelle nur obligatorische Tests.",
-      },
+      userInstructions: "Halte es einfach.",
       language: "de",
     });
 
-    expect(result).toEqual({
-      general: "Keep it simple.",
-      procedures: "Order only obligatory tests.",
-    });
-  });
-
-  it("returns {} and never calls the LLM for empty userInstructions", async () => {
-    const throwingRuntime = {
-      llm: chatModelLlmPort(() => {
-        throw new Error("Unexpected LLM call");
-      }),
-      log: { info() {}, warn() {}, error() {} },
-      clock: () => new Date("2024-01-01T00:00:00.000Z"),
-    } as unknown as GraphRuntime;
-
-    const result = await translateUserInstructionsToEnglish(throwingRuntime, {
-      userInstructions: {},
-      language: "de",
-    });
-
-    expect(result).toEqual({});
+    expect(result).toBe("Keep it simple.");
   });
 });

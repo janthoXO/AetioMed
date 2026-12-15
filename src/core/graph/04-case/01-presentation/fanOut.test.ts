@@ -332,12 +332,7 @@ describe("buildFieldGenerationGraph", () => {
     await graph.invoke({
       diagnosis: { name: "Zebra syndrome", icd: "ZZ00" },
       generationFlags: ["patient", "chiefComplaint", "anamnesis"],
-      userInstructions: {
-        general: "INSTR_MARK",
-        chiefComplaint: "INSTR_MARK",
-        anamnesis: "INSTR_MARK",
-        patient: "INSTR_MARK",
-      },
+      userInstructions: "INSTR_MARK",
       outlineSections: {
         patient: "PATIENT_MARK",
         chiefComplaint: "CC_MARK",

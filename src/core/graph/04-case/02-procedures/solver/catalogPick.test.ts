@@ -66,9 +66,13 @@ describe("CatalogPick.nextStep", () => {
       action: "order",
       procedures: [{ path: [], name: "HbA1c" }],
     });
-    expect(
-      model.calls[0]!.map((m) => String(m.content)).join("\n")
-    ).not.toContain('"diagnose"');
+    const prompt = model.calls[0]!.map((m) => String(m.content)).join("\n");
+    expect(prompt).not.toContain('"diagnose"');
+    // Reasoning before the list: written after it, Gemma never closed the list.
+    expect(prompt.indexOf('"reasoning"')).toBeGreaterThan(-1);
+    expect(prompt.indexOf('"reasoning"')).toBeLessThan(
+      prompt.indexOf('"procedures"')
+    );
   });
 
   it("retries an empty pick instead of returning nothing", async () => {

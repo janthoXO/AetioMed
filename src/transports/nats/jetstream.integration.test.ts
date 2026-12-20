@@ -98,6 +98,7 @@ describe.skipIf(!NATS_TEST_URL)("JetStream streams and worker", () => {
     for (const name of [
       REQUESTS_STREAM.name,
       RESULTS_STREAM.name,
+      PLANS_STREAM.name,
       LEGACY_STREAM,
     ]) {
       await jsm.streams.delete(name).catch(() => undefined);
@@ -427,6 +428,7 @@ describe.skipIf(!NATS_TEST_URL)("NATS parity", () => {
     for (const name of [
       REQUESTS_STREAM.name,
       RESULTS_STREAM.name,
+      PLANS_STREAM.name,
       LEGACY_STREAM,
     ]) {
       await jsm.streams.delete(name).catch(() => undefined);
@@ -788,6 +790,7 @@ describe.skipIf(!NATS_TEST_URL)("partial NATS backbone", () => {
     for (const name of [
       REQUESTS_STREAM.name,
       RESULTS_STREAM.name,
+      PLANS_STREAM.name,
       LEGACY_STREAM,
     ]) {
       await jsm.streams.delete(name).catch(() => undefined);
@@ -818,6 +821,7 @@ describe.skipIf(!NATS_TEST_URL)("partial NATS backbone", () => {
         // (a) job started on replica B, watched from A's REST label stream.
         const jobIdA = "job-145-a";
         const startedA = replicaB.service.start({
+          action: "generate",
           diagnosis: "Influenza",
           generationFlags: ["patient"],
           jobId: jobIdA,
@@ -906,6 +910,7 @@ describe.skipIf(!NATS_TEST_URL)("partial NATS backbone", () => {
       try {
         const jobId = "job-145-cancel";
         const started = replicaB.service.start({
+          action: "generate",
           diagnosis: "Influenza",
           generationFlags: ["patient"],
           jobId,
@@ -1049,6 +1054,7 @@ describe.skipIf(!NATS_TEST_URL)("partial NATS backbone", () => {
 
         const jobId = "job-145-parity";
         const started = replicaB.service.start({
+          action: "generate",
           diagnosis: "Influenza",
           generationFlags: ["patient"],
           jobId,

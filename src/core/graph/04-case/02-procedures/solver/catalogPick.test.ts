@@ -52,9 +52,8 @@ describe("CatalogPick.nextStep", () => {
     const model = new CapturingChatModel({
       responses: [
         JSON.stringify({
-          action: "procedure",
-          procedures: ["HbA1c"],
           reasoning: null,
+          step: { action: "procedure", procedures: ["HbA1c"] },
         }),
       ],
     });
@@ -77,7 +76,10 @@ describe("CatalogPick.nextStep", () => {
 
   it("retries an empty pick instead of returning nothing", async () => {
     const order = (procedures: string[]) =>
-      JSON.stringify({ action: "procedure", procedures, reasoning: null });
+      JSON.stringify({
+        reasoning: null,
+        step: { action: "procedure", procedures },
+      });
     const model = new CapturingChatModel({
       responses: [order([]), order(["Vitals"])],
     });
@@ -96,11 +98,11 @@ describe("CatalogPick.nextStep", () => {
     const model = new CapturingChatModel({
       responses: [
         JSON.stringify({
-          value: {
+          reasoning: null,
+          step: {
             action: "diagnose",
             diagnosisName: "Diabetes",
             supportingResult: "HbA1c",
-            reasoning: null,
           },
         }),
       ],
@@ -126,11 +128,11 @@ describe("CatalogPick.nextStep", () => {
   it("rejects a commit whose supporting result was never ordered", async () => {
     const commit = (supportingResult: string) =>
       JSON.stringify({
-        value: {
+        reasoning: null,
+        step: {
           action: "diagnose",
           diagnosisName: "Diabetes",
           supportingResult,
-          reasoning: null,
         },
       });
     const model = new CapturingChatModel({

@@ -17,9 +17,7 @@ function fakeRuntime(responseJson: string): GraphRuntime {
 
 describe("translateUserInstructionsToEnglish", () => {
   it("translates the instructions string", async () => {
-    const runtime = fakeRuntime(
-      JSON.stringify({ instructions: "Keep it simple." })
-    );
+    const runtime = fakeRuntime(JSON.stringify({ "0": "Keep it simple." }));
 
     const result = await translateUserInstructionsToEnglish(runtime, {
       userInstructions: "Halte es einfach.",

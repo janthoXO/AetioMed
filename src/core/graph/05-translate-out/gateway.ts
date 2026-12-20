@@ -128,8 +128,8 @@ export async function generateAnamnesisCategoriesFromEnglish(
 /**
  * Translates a batch of catalogue node names (categories or procedures),
  * missing from the translation store, from English to `language`.
- * `byNodeKey` is `nodeKey(path) -> the node's own English name`; the key's
- * JSON path gives the model context (its position in the catalogue), only
+ * `byNodeKey` is `nodeKey(path) -> the node's own English name`; the path
+ * is shown to the model as context (its position in the catalogue), only
  * the value is translated.
  */
 export async function generateProceduresFromEnglish(
@@ -140,9 +140,10 @@ export async function generateProceduresFromEnglish(
 ): Promise<Record<string, string>> {
   return translateRecordKeyed(runtime, {
     logTag: "GenerateProceduresFromEnglish",
-    taskDescription: `Translate the provided items from English to a target language. Each key is the item's path in a medical procedure catalogue (a JSON array of category/procedure names from the root, ending in the item's own name) — it is context only. Translate ONLY the value, the item's own English name, into ${promptLanguage(language)}.`,
+    taskDescription: `Translate the provided items from English to a target language. Each item's context is its path in a medical procedure catalogue (category names from the root, ending in the item's own name) — context only, never translate it. Translate ONLY the value, the item's own English name, into ${promptLanguage(language)}.`,
     contextLines: [`Target language: ${promptLanguage(language)}`],
     values: byNodeKey,
+    formatContext: (key) => (JSON.parse(key) as string[]).join(" › "),
     context,
   });
 }

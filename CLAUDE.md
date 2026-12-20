@@ -376,8 +376,8 @@ step's `reasoning` (before it, the list ran on through one category), and `assem
 to its `ProcedureRef` through a lookup table — labels are built, never split. A tree-shaped
 grammar (`{ procedures?, categories?: { <name>: … } }`) used to be the pick: every level had to be
 optional, so `{}` was valid, and a model that skipped the `categories` level had its whole pick
-silently stripped by zod into an empty workup. Freeform (no catalogue) is unchanged apart from
-`.min(1)`: the model invents names, refs come back with `path: []`.
+silently stripped by zod into an empty workup. Freeform (no catalogue) picks the same way, a flat
+list of names the model invents (`.min(1)`); refs come back with `path: []`.
 
 Each case procedure leaf carries `code` (the FHIR concept code; absent in freeform). The result
 planner gets the reference band matching the generated patient (gender + age), resolved in code;
@@ -580,6 +580,17 @@ with no edges of its own.
 ### AI Gateway Layer
 
 Gateways live in the slice that uses them (see "Directory layout" below); only `shared/translation/translate.ts` (`translateRecordKeyed`/`translateTermsKeyed`, used by translate-in, translate-out and outline translation) and `shared/prompt/` (`prompt.ts`, `retry.ts`) are shared. Each gateway builds prompts, calls `runtime.llm.structured({ role, temperature }, { system, user }, schema, context)` — or `runtime.llm.text(...)` for the one free-text call, the outline — and wraps calls with `retry()` (retry feeds the previous validation error back into the prompt, so it is prompt logic and stays in the gateway). The port (`src/core/graph/runtime.ts`) speaks only core types (#190); `src/adapters/ai/llm.ts`'s `chatModelLlmPort` owns everything LangChain: `withStructuredOutput`, the message classes, the abort signal and mapping an unreachable model to `ModelUnreachableError`. Tests build a port over a fake chat model with the same `chatModelLlmPort`.
+
+**Structured-output schemas** must be strict-mode portable: an object root, every property
+required (`.nullable()`, never `.optional()`), no `.default()`, no `z.record`. `LlmPort.structured`
+rejects these at compile time (`PortableIssue`, `runtime.ts`; checks in `runtime.test-d.ts`), and
+`adapters/ai/portableSchema.ts` again at runtime for dynamically built schemas. Provider rewrites
+(`const`→`enum` for Gemini, `oneOf`→`anyOf`, closed objects for OpenAI/vLLM) are per-provider
+deltas (`providerSchemas.ts`, `structuredVia`'s `transformSchema`). Every structured call's token
+stream passes a loop watchdog (`loopWatchdog.ts`): a long whitespace run or a ≥32-char unit
+repeated 3× aborts the call with `RepetitionLoopError`, which the gateway's `retry` feeds back
+into the prompt — open-ended arrays get no arbitrary `maxItems`. `translateRecordKeyed` sends ids
+`"0".."n-1"` as grammar keys and the caller's keys as prompt context.
 
 **LLM roles** (the `call` argument of `LlmPort.structured`/`text`, `src/core/graph/runtime.ts`) model two independent dimensions per call: `role` (`generator` | `judge` | `translator` — each independently configurable, e.g. a small local model generating against a stronger judge) and `temperature` (a fixed policy class, not configuration: `deterministic` = 0.1, `balanced` = 0.4, `creative` = 0.7, read from `adapters/ai/llm.ts`). Every call site's role/temperature pairing is fixed by what it does, not by config. Judges (`02-outline/gateway.ts`, `matchDiagnosis` in `04-case/02-procedures/match.gateway.ts`) and translators (`01-translate-in/gateway.ts`, `shared/translation/translate.ts`, the from-English translation tools) are the two roles that diverge from `generator`, which is everything else, including `generateSymptomsOneShot` (clinical content generation, not translation).
 

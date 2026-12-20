@@ -1,80 +1,54 @@
 type Json = Record<string, unknown>;
 
 /**
- * Lossless rewrite of a JSON Schema into the subset every structured-output
- * provider accepts in strict mode (OpenAI, Gemini, Ollama/llama.cpp, Anthropic,
- * DeepSeek). The parsed result is unchanged — callers still validate it with
- * the original zod schema; this only shapes the grammar the model decodes with.
+ * Checks a JSON Schema against what every structured-output provider accepts
+ * in strict mode (OpenAI, Gemini, Ollama/llama.cpp, vLLM, Anthropic) and
+ * strips `$schema`. Throws, naming the path, on what an LLM schema must not
+ * use; rewrites nothing else. Provider-specific rewrites (`const`, `oneOf`,
+ * closing objects) are that provider's delta, see `providerSchemas.ts`.
  *
- * - `const: v` → `enum: [v]` (Gemini does not list `const`)
- * - `oneOf` → `anyOf` (only `anyOf` is accepted everywhere; zod's
- *   discriminated unions have disjoint tags, so the two match the same values)
- * - object root required (OpenAI): anything else is wrapped as `{ value }`,
- *   and `unwrap` takes it back out of the model's answer
- * - every object closed with `additionalProperties: false` (OpenAI, Anthropic,
- *   DeepSeek); an open-keyed object (a record) throws instead — strict mode
- *   cannot express it, so an LLM schema must spell its keys out
- * - an optional property throws (OpenAI, DeepSeek strict need every property
- *   in `required`): use `.nullable()` in an LLM schema
+ * - object root (OpenAI)
+ * - no open-keyed object (record): strict mode cannot express it, so an LLM
+ *   schema spells its keys out
+ * - every property required (OpenAI, DeepSeek strict): `.nullable()`, never
+ *   `.optional()`
+ * - no `default` (OpenAI strict rejects it; redundant with every property
+ *   required)
  *
- * Provider-specific, lossy rewrites (dropping bounds a provider rejects) do
- * not belong here; they go with that provider in `getLLM`.
+ * Static schemas are already rejected at compile time (`PortableIssue`,
+ * `core/graph/runtime.ts`); this is the net for dynamically built ones.
  */
-export function portableSchema(schema: Json): {
-  schema: Json;
-  unwrap: (result: unknown) => unknown;
-} {
+export function portableSchema(schema: Json): Json {
   const root = { ...schema };
   delete root.$schema;
-  const isObjectRoot =
-    root.type === "object" && !("anyOf" in root) && !("oneOf" in root);
-  if (isObjectRoot) {
-    return { schema: rewrite(root, "(root)"), unwrap: (r) => r };
+  if (root.type !== "object" || "anyOf" in root || "oneOf" in root) {
+    throw new Error(
+      "LLM output schema root must be an object (OpenAI strict): wrap a union or array in z.object"
+    );
   }
-  // `#/$defs/...` refs resolve against the root, so defs stay on the wrapper.
-  const { $defs, definitions, ...value } = root;
-  return {
-    schema: rewrite(
-      {
-        type: "object",
-        properties: { value },
-        required: ["value"],
-        additionalProperties: false,
-        ...($defs ? { $defs } : {}),
-        ...(definitions ? { definitions } : {}),
-      },
-      "(root)"
-    ),
-    unwrap: (r) => (r as { value?: unknown } | undefined)?.value,
-  };
+  check(root, "(root)");
+  return root;
 }
 
-function rewrite(node: Json, path: string): Json {
-  const out: Json = { ...node };
-
-  if ("const" in out) {
-    out.enum = [out.const];
-    delete out.const;
+function check(node: Json, path: string): void {
+  if ("default" in node) {
+    throw new Error(
+      `LLM output schema has a default at ${path}; strict structured output rejects it — drop .default(), every property is required anyway`
+    );
   }
-  if ("oneOf" in out) {
-    out.anyOf = out.oneOf;
-    delete out.oneOf;
-  }
-
-  if (out.type === "object" || "properties" in out) {
+  if (node.type === "object" || "properties" in node) {
     if (
-      "propertyNames" in out ||
-      "patternProperties" in out ||
-      (out.additionalProperties !== undefined &&
-        out.additionalProperties !== false)
+      "propertyNames" in node ||
+      "patternProperties" in node ||
+      (node.additionalProperties !== undefined &&
+        node.additionalProperties !== false)
     ) {
       throw new Error(
         `LLM output schema has an open-keyed object (record) at ${path}; strict structured output needs every key spelled out — build a z.object from the known keys`
       );
     }
-    out.additionalProperties = false;
-    const required = new Set((out.required as string[] | undefined) ?? []);
-    const optional = Object.keys(out.properties ?? {}).filter(
+    const required = new Set((node.required as string[] | undefined) ?? []);
+    const optional = Object.keys(node.properties ?? {}).filter(
       (k) => !required.has(k)
     );
     if (optional.length > 0) {
@@ -82,29 +56,26 @@ function rewrite(node: Json, path: string): Json {
         `LLM output schema has optional field(s) ${optional.join(", ")} at ${path}; strict structured output needs every property required — use .nullable() instead of .optional()`
       );
     }
-    if (out.properties) {
-      out.properties = Object.fromEntries(
-        Object.entries(out.properties as Record<string, Json>).map(([k, v]) => [
-          k,
-          rewrite(v, `${path}.${k}`),
-        ])
-      );
-    }
   }
+  forEachChild(node, path, check);
+}
 
-  if (out.items) out.items = rewrite(out.items as Json, `${path}[]`);
-  if (out.anyOf) {
-    out.anyOf = (out.anyOf as Json[]).map((s, i) => rewrite(s, `${path}|${i}`));
-  }
-  for (const defs of ["$defs", "definitions"] as const) {
-    if (out[defs]) {
-      out[defs] = Object.fromEntries(
-        Object.entries(out[defs] as Record<string, Json>).map(([k, v]) => [
-          k,
-          rewrite(v, `${defs}.${k}`),
-        ])
-      );
-    }
-  }
-  return out;
+/** Every subschema of `node` with its path: properties, items, unions, defs. */
+function forEachChild(
+  node: Json,
+  path: string,
+  fn: (child: Json, path: string) => void
+): void {
+  for (const [k, v] of Object.entries(
+    (node.properties ?? {}) as Record<string, Json>
+  ))
+    fn(v, `${path}.${k}`);
+  if (node.items) fn(node.items as Json, `${path}[]`);
+  for (const key of ["anyOf", "oneOf"] as const)
+    ((node[key] ?? []) as Json[]).forEach((s, i) => fn(s, `${path}|${i}`));
+  for (const key of ["$defs", "definitions"] as const)
+    for (const [k, v] of Object.entries(
+      (node[key] ?? {}) as Record<string, Json>
+    ))
+      fn(v, `${key}.${k}`);
 }

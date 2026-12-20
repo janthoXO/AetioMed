@@ -128,7 +128,7 @@ describe("ProcedureCandidatesImpl over a tree", () => {
       false
     );
     const freeform = new ProcedureCandidatesImpl(undefined).grammar();
-    const names = (n: number) => Array(n).fill({ name: "X" });
+    const names = (n: number) => Array(n).fill("X");
     expect(freeform.safeParse(names(PICK_MAX + 1)).success).toBe(false);
   });
 
@@ -190,7 +190,7 @@ describe("ProcedureCandidatesImpl over a tree", () => {
     const freeform = new ProcedureCandidatesImpl(undefined);
     expect(freeform.render()).toBeUndefined();
     expect(freeform.grammar().safeParse([]).success).toBe(false);
-    expect(freeform.assemble([{ name: "Anything" }])).toEqual([
+    expect(freeform.assemble(["Anything"])).toEqual([
       { path: [], name: "Anything" },
     ]);
   });

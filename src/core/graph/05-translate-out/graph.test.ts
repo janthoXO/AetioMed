@@ -43,11 +43,18 @@ function fakeCatalogs(opts: {
   return { anamnesis, procedures };
 }
 
+/** The rest pass answers by id "0".."n-1" in `caseTextMap` order; scripts below list their keys in that order. */
+const byId = (r: Record<string, string>) =>
+  Object.fromEntries(Object.values(r).map((v, i) => [String(i), v]));
+
 /** An LLM serving one scripted JSON response, regardless of role/prompt. */
 function fakeRuntime(restResponse: Record<string, string>): GraphRuntime {
   return {
     llm: chatModelLlmPort(
-      () => new FakeListChatModel({ responses: [JSON.stringify(restResponse)] })
+      () =>
+        new FakeListChatModel({
+          responses: [JSON.stringify(byId(restResponse))],
+        })
     ) as unknown as LlmPort,
     catalogs: {
       procedures: undefined,
@@ -152,11 +159,8 @@ describe("buildCaseTranslationFromEnglishGraph — the bug fix", () => {
     // Must not overwrite cache-correct name/category.
     const runtime = fakeRuntime({
       "chiefComplaint.0.alt": "Toux depuis trois jours.",
-      "chiefComplaint.0.text": "Toux depuis trois jours.",
       "anamnesis.0.answer.0.alt": "Aucune maladie antérieure.",
-      "anamnesis.0.answer.0.text": "Aucune maladie antérieure.",
       "procedures.0.result.0.alt": "Infiltrat dans le lobe inférieur droit.",
-      "procedures.0.result.0.text": "Infiltrat dans le lobe inférieur droit.",
     });
 
     const result = await invoke(runtime, catalogs);
@@ -176,14 +180,13 @@ describe("buildCaseTranslationFromEnglishGraph — the bug fix", () => {
         calls++;
         return new FakeListChatModel({
           responses: [
-            JSON.stringify({
-              "chiefComplaint.0.alt": "Toux.",
-              "chiefComplaint.0.text": "Toux.",
-              "anamnesis.0.answer.0.alt": "Rien.",
-              "anamnesis.0.answer.0.text": "Rien.",
-              "procedures.0.result.0.alt": "Infiltrat.",
-              "procedures.0.result.0.text": "Infiltrat.",
-            }),
+            JSON.stringify(
+              byId({
+                "chiefComplaint.0.alt": "Toux.",
+                "anamnesis.0.answer.0.alt": "Rien.",
+                "procedures.0.result.0.alt": "Infiltrat.",
+              })
+            ),
           ],
         });
       }) as unknown as LlmPort,
@@ -217,11 +220,8 @@ describe("buildCaseTranslationFromEnglishGraph — the bug fix", () => {
     });
     const runtime = fakeRuntime({
       "chiefComplaint.0.alt": "Toux.",
-      "chiefComplaint.0.text": "Toux.",
       "anamnesis.0.answer.0.alt": "Rien.",
-      "anamnesis.0.answer.0.text": "Rien.",
       "procedures.0.result.0.alt": "Infiltrat.",
-      "procedures.0.result.0.text": "Infiltrat.",
     });
     const graph = buildCaseTranslationFromEnglishGraph(
       { ...runtime, catalogs: { ...runtime.catalogs, ...catalogs } },
@@ -254,9 +254,7 @@ describe("buildCaseTranslationFromEnglishGraph — the bug fix", () => {
     const catalogs = fakeCatalogs({ categories: { History: "Anamnese" } });
     const runtime = fakeRuntime({
       "anamnesis.0.answer.0.alt": "Premier.",
-      "anamnesis.0.answer.0.text": "Premier.",
       "anamnesis.0.answer.1.alt": "Deuxième.",
-      "anamnesis.0.answer.1.text": "Deuxième.",
     });
     const multiPartCase: Case = {
       anamnesis: [
@@ -286,11 +284,8 @@ describe("translateMerge — order-independence by construction", () => {
     };
     const restTranslations = {
       "chiefComplaint.0.alt": "Toux depuis trois jours.",
-      "chiefComplaint.0.text": "Toux depuis trois jours.",
       "anamnesis.0.answer.0.alt": "Aucune maladie antérieure.",
-      "anamnesis.0.answer.0.text": "Aucune maladie antérieure.",
       "procedures.0.result.0.alt": "Infiltrat dans le lobe inférieur droit.",
-      "procedures.0.result.0.text": "Infiltrat dans le lobe inférieur droit.",
     };
 
     // "Defined first" — build state as if translate_defined's write landed

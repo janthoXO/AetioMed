@@ -62,8 +62,8 @@ const DIAGNOSE_RULE = `- "diagnose": Commit to a diagnosis only when all of thes
   You do NOT need certainty, and you do NOT need to rule out every unlikely alternative. A diagnosis named in the presentation counts only once a result supports it.`;
 
 /**
- * First in every shape: written before the list, the reasoning decides what to
- * order, and Gemma under vLLM's guided decoding then closes the list itself.
+ * First, before the step: written before the list, the reasoning decides what
+ * to order, and Gemma under vLLM's guided decoding then closes the list itself.
  * Written after it, the list ran on through one category until the context
  * (or the cap, PICK_MAX) was full.
  */
@@ -77,7 +77,6 @@ const reasoning = z.string().nullable().describe("brief clinical reasoning");
 function diagnoseActionSchema(previousProcedures: PreviousProcedureFinding[]) {
   const labels = previousProcedures.map(refLabel);
   return z.object({
-    reasoning,
     action: z.literal("diagnose"),
     diagnosisName: z.string().describe("the diagnosis you commit to"),
     supportingResult: (labels.length > 0
@@ -107,16 +106,19 @@ function buildStepSchema(
   previousProcedures: PreviousProcedureFinding[]
 ) {
   const order = z.object({
-    reasoning,
     action: z.literal("procedure"),
     procedures: procedureFieldSchema,
   });
-  return allowDiagnose
-    ? z.discriminatedUnion("action", [
-        order,
-        diagnoseActionSchema(previousProcedures),
-      ])
-    : order;
+  // Object root: the only one every provider's strict mode takes.
+  return z.object({
+    reasoning,
+    step: allowDiagnose
+      ? z.discriminatedUnion("action", [
+          order,
+          diagnoseActionSchema(previousProcedures),
+        ])
+      : order,
+  });
 }
 
 /**
@@ -163,7 +165,7 @@ Do NOT re-order any procedure that already appears in the workup so far.`
 
     section(
       "Output format",
-      `Return ONLY a valid JSON object matching one of these shapes:
+      `Return ONLY a valid JSON object; its "step" matches one of the shapes below:
 ${renderSchemaForPrompt(
   buildStepSchema(candidates.promptSchema(), allowDiagnose, previousProcedures)
 )}`
@@ -195,7 +197,7 @@ ${renderSchemaForPrompt(
       previousProcedures
     );
 
-    const rawResult = await retry(
+    const result = await retry(
       async (attempt, previousError) => {
         // Balanced: clinical decision-making; lower temperature keeps picks focused.
         const res = await runtime.llm.structured(
@@ -224,15 +226,22 @@ ${renderSchemaForPrompt(
       }
     );
 
-    if (rawResult.action === "diagnose") {
-      return { ...rawResult, reasoning: rawResult.reasoning ?? undefined };
+    const { step } = result;
+    const reasoning = result.reasoning ?? undefined;
+    if (step.action === "diagnose") {
+      return {
+        action: "diagnose",
+        diagnosisName: step.diagnosisName,
+        supportingResult: step.supportingResult,
+        reasoning,
+      };
     }
 
     // Labels back to refs; public shape is plain `ProcedureRef[]`.
     return {
       action: "procedure",
-      procedures: candidates.assemble(rawResult.procedures),
-      reasoning: rawResult.reasoning ?? undefined,
+      procedures: candidates.assemble(step.procedures),
+      reasoning,
     };
   } catch (error) {
     console.error("[GenerateBlindedProcedureStep] Error:", error);

@@ -9,6 +9,7 @@ import type { BaseChatModel } from "@langchain/core/language_models/chat_models"
 import { ModelUnreachableError } from "@/core/graph/errors/AppError.js";
 import type { Config } from "@/core/graph/config.js";
 import { chatModelLlmPort, createLlmPort } from "./llm.js";
+import { RepetitionLoopError } from "./loopWatchdog.js";
 
 function fakePort(invoke: ReturnType<typeof vi.fn>) {
   const withStructuredOutput = vi.fn().mockReturnValue({ invoke });
@@ -25,7 +26,8 @@ describe("chatModelLlmPort", () => {
     const invoke = vi.fn().mockResolvedValue({ ok: true });
     const { port, modelFor, withStructuredOutput } = fakePort(invoke);
     const schema = z.object({ ok: z.boolean() });
-    const signal = new AbortController().signal;
+    const controller = new AbortController();
+    const signal = controller.signal;
     const llmConfig = { provider: "ollama", model: "m" } as const;
 
     const result = await port.structured(call, prompt, schema, {
@@ -46,26 +48,55 @@ describe("chatModelLlmPort", () => {
     expect(messages[0].content).toBe("sys");
     expect(messages[1]).toBeInstanceOf(HumanMessage);
     expect(messages[1].content).toBe("usr");
-    expect(options).toEqual({ signal });
+    // the request's signal still aborts the call (combined with the watchdog's)
+    expect(options.signal.aborted).toBe(false);
+    controller.abort();
+    expect(options.signal.aborted).toBe(true);
   });
 
-  it("structured: wraps a non-object root as { value } and unwraps the answer", async () => {
-    const invoke = vi.fn().mockResolvedValue({ value: { kind: "b" } });
-    const { port, withStructuredOutput } = fakePort(invoke);
+  it("structured: a looping stream is aborted and surfaces as RepetitionLoopError", async () => {
+    let tokens = 0;
+    const invoke = vi.fn(
+      (
+        _messages,
+        options: {
+          signal: AbortSignal;
+          callbacks: { handleLLMNewToken(t: string): void }[];
+        }
+      ) =>
+        new Promise((_resolve, reject) => {
+          options.signal.addEventListener("abort", () =>
+            reject(new Error("Aborted"))
+          );
+          const feed = () => {
+            if (options.signal.aborted || tokens > 10_000) return;
+            tokens++;
+            options.callbacks[0]!.handleLLMNewToken(
+              '{"name":"fever and chills"},'
+            );
+            setImmediate(feed);
+          };
+          feed();
+        })
+    );
+    const { port } = fakePort(invoke);
+
+    await expect(
+      port.structured(call, prompt, z.object({ symptoms: z.array(z.string()) }))
+    ).rejects.toBeInstanceOf(RepetitionLoopError);
+    expect(tokens).toBeLessThan(10);
+  });
+
+  it("structured: throws on a non-object root before calling the model", async () => {
+    const invoke = vi.fn();
+    const { port } = fakePort(invoke);
     const schema = z.discriminatedUnion("kind", [
       z.object({ kind: z.literal("a") }),
-      z.object({ kind: z.literal("b") }),
     ]);
-
-    await expect(port.structured(call, prompt, schema)).resolves.toEqual({
-      kind: "b",
-    });
-    const sent = withStructuredOutput.mock.calls[0]![0];
-    expect(sent.required).toEqual(["value"]);
-    expect(sent.properties.value.anyOf[1].properties.kind).toEqual({
-      type: "string",
-      enum: ["b"],
-    });
+    await expect(
+      port.structured(call, prompt, schema as unknown as z.ZodObject)
+    ).rejects.toThrow(/root must be an object/);
+    expect(invoke).not.toHaveBeenCalled();
   });
 
   it("structured: maps a fetch failure to ModelUnreachableError", async () => {
@@ -119,12 +150,27 @@ describe("createLlmPort", () => {
     {
       provider: "openai" as const,
       sent: (body: Record<string, unknown>) => body.response_format,
-      expected: { type: "json_schema", json_schema: { strict: true } },
+      expected: {
+        type: "json_schema",
+        json_schema: {
+          strict: true,
+          schema: {
+            additionalProperties: false,
+            properties: { k: { const: "a" } },
+          },
+        },
+      },
     },
     {
       provider: "google" as const,
       sent: (body: Record<string, unknown>) => body.generationConfig,
-      expected: { responseJsonSchema: { required: ["ok"] } },
+      // Gemini has no `const`: the google delta turns it into an enum
+      expected: {
+        responseJsonSchema: {
+          required: ["ok", "k"],
+          properties: { k: { enum: ["a"] } },
+        },
+      },
     },
   ])(
     "$provider: asks for native strict structured output with the portable schema",
@@ -141,12 +187,89 @@ describe("createLlmPort", () => {
         });
 
       await createLlmPort({} as Config)
-        .structured(call, prompt, z.object({ ok: z.boolean() }), {
-          llmConfig: { provider, model: "m", apiKey: "k" },
-        })
+        .structured(
+          call,
+          prompt,
+          z.object({ ok: z.boolean(), k: z.literal("a") }),
+          {
+            llmConfig: { provider, model: "m", apiKey: "k" },
+          }
+        )
         .catch(() => {});
 
       expect(sent(bodies[0]!)).toMatchObject(expected);
+      fetch.mockRestore();
+      vi.mocked(console.debug).mockRestore();
+    }
+  );
+
+  it.each([
+    {
+      provider: "ollama" as const,
+      line: (t: string) =>
+        JSON.stringify({
+          model: "m",
+          created_at: "",
+          message: { role: "assistant", content: t },
+          done: false,
+        }) + "\n",
+    },
+    {
+      provider: "openai" as const,
+      line: (t: string) =>
+        `data: ${JSON.stringify({ id: "x", object: "chat.completion.chunk", created: 0, model: "m", choices: [{ index: 0, delta: { content: t }, finish_reason: null }] })}\n\n`,
+    },
+    {
+      provider: "google" as const,
+      line: (t: string) =>
+        `data: ${JSON.stringify({ candidates: [{ content: { role: "model", parts: [{ text: t }] }, index: 0 }] })}\n\n`,
+    },
+  ])(
+    "$provider: a looping stream is cut off by the watchdog",
+    async ({ provider, line }) => {
+      vi.spyOn(console, "debug").mockImplementation(() => {});
+      let served = 0;
+      const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(
+        async () =>
+          new Response(
+            new ReadableStream({
+              pull(controller) {
+                // ends on its own so a missed abort fails, not hangs
+                if (served++ > 2000) return controller.close();
+                controller.enqueue(
+                  new TextEncoder().encode(
+                    line(served === 1 ? '{"symptoms":[' : '"fever and chills",')
+                  )
+                );
+              },
+            }),
+            {
+              headers: {
+                "content-type":
+                  provider === "ollama"
+                    ? "application/x-ndjson"
+                    : "text/event-stream",
+              },
+            }
+          )
+      );
+
+      await expect(
+        createLlmPort({} as Config).structured(
+          call,
+          prompt,
+          z.object({ symptoms: z.array(z.string()) }),
+          {
+            llmConfig: {
+              provider,
+              model: "m",
+              apiKey: "k",
+              url: "http://llm.test",
+            },
+          }
+        )
+      ).rejects.toBeInstanceOf(RepetitionLoopError);
+      expect(served).toBeLessThan(100);
       fetch.mockRestore();
       vi.mocked(console.debug).mockRestore();
     }

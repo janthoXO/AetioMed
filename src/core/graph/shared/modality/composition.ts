@@ -77,7 +77,7 @@ export function buildCompositionSchema(
   unitKeys?: string[],
   unitSchema: (key?: string) => z.ZodObject = () =>
     buildUnitPlanSchema(providers)
-): z.ZodTypeAny {
+): z.ZodObject<{ plans: z.ZodTypeAny }> {
   if (unitKeys && unitKeys.length === 0) {
     throw new Error(
       "buildCompositionSchema requires at least one content-unit key — an empty field has nothing to plan. Pass `undefined` for a freeform field whose units the planner names itself."

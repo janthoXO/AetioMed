@@ -20,55 +20,37 @@ const provider = (id: string): ModalityProvider<unknown> => ({
 });
 
 describe("portableSchema", () => {
-  it("rewrites const to enum and oneOf to anyOf, closes objects, drops $schema", () => {
-    const { schema } = portable(
-      z.object({
-        step: z.discriminatedUnion("kind", [
-          z.object({ kind: z.literal("a") }),
-          z.object({ kind: z.literal("b"), n: z.number().min(1) }),
-        ]),
-      })
+  it("drops $schema and rewrites nothing else (deltas are per provider)", () => {
+    const zod = z.object({
+      step: z.discriminatedUnion("kind", [
+        z.object({ kind: z.literal("a") }),
+        z.object({ kind: z.literal("b"), n: z.number().min(1) }),
+      ]),
+    });
+    const json = toJsonSchema(zod) as Record<string, unknown>;
+    delete json.$schema;
+    expect(portable(zod)).toEqual(json);
+  });
+
+  it("throws on a non-object root", () => {
+    expect(() =>
+      portable(z.union([z.object({ a: z.string() }), z.null()]))
+    ).toThrow(/root must be an object/);
+    expect(() => portable(z.array(z.string()))).toThrow(
+      /root must be an object/
     );
-    const json = JSON.stringify(schema);
-    expect(json).not.toMatch(/"(const|oneOf|\$schema)"/);
-    expect(schema).toMatchObject({
-      additionalProperties: false,
-      properties: {
-        step: {
-          anyOf: [
-            { properties: { kind: { enum: ["a"] } } },
-            // bounds are kept: lossless only
-            { properties: { n: { minimum: 1 } } },
-          ],
-        },
-      },
-    });
   });
 
-  it("wraps a non-object root and unwraps the answer, keeping $defs on the wrapper", () => {
-    const { schema, unwrap } = portableSchema({
-      anyOf: [{ $ref: "#/$defs/x" }, { type: "null" }],
-      $defs: { x: { type: "string" } },
-    });
-    expect(schema).toMatchObject({
-      type: "object",
-      required: ["value"],
-      $defs: { x: { type: "string" } },
-      properties: {
-        value: { anyOf: [{ $ref: "#/$defs/x" }, { type: "null" }] },
-      },
-    });
-    expect(unwrap({ value: "x" })).toBe("x");
-    expect(unwrap(undefined)).toBeUndefined();
-  });
-
-  it("throws on a record and on an optional field, naming the path", () => {
+  it("throws on a record, an optional field and a default, naming the path", () => {
     expect(() =>
       portable(z.object({ m: z.record(z.string(), z.string()) }))
     ).toThrow(/record\) at \(root\)\.m/);
     expect(() => portable(z.object({ a: z.string().optional() }))).toThrow(
       /optional field\(s\) a at \(root\)/
     );
+    expect(() =>
+      portable(z.object({ a: z.array(z.string()).default([]) }))
+    ).toThrow(/default at \(root\)\.a/);
   });
 
   // LLM schemas no test drives through the port (the rest are covered by

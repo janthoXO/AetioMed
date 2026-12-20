@@ -1,10 +1,6 @@
 import z from "zod";
 import { section } from "@/core/graph/shared/prompt/prompt.js";
 import {
-  ProcedureSchema,
-  type Procedure,
-} from "@/core/graph/shared/domain/Procedure.js";
-import {
   filterTree,
   leafCount,
   leaves,
@@ -108,13 +104,17 @@ export class ProcedureCandidatesImpl implements ProcedureCandidates {
    * Pick grammar, passed to `withStructuredOutput`: at least one label.
    *
    * ponytail: one enum over every remaining label; providers that enforce
-   * schemas cap enum size (OpenAI strict ~1000 values), so a far larger
-   * catalogue needs narrowing before the pick.
+   * schemas cap enum size (OpenAI strict: 1000 values per schema, 15,000
+   * chars for an enum over 250 values; data/ today: 610 labels, ~12.4k
+   * chars). Past 15k chars, split the enum into `anyOf` chunks of <= 250
+   * labels (verify on Gemini first); past 1000 labels it needs narrowing
+   * before the pick. Hierarchical picks and embedding shortlists were tried
+   * and lost clinical quality.
    */
   grammar(): z.ZodTypeAny {
     if (!this.tree) {
       return z
-        .array(ProcedureSchema)
+        .array(z.string().min(1))
         .min(1)
         .max(PICK_MAX)
         .describe("one or more mutually independent procedures to order now");
@@ -153,9 +153,9 @@ ${renderTree(this.tree, this.labels)}`
 
   assemble(pick: unknown): ProcedureRef[] {
     if (!this.tree) {
-      return ((pick as Procedure[] | undefined) ?? []).map((p) => ({
+      return ((pick as string[] | undefined) ?? []).map((name) => ({
         path: [],
-        name: p.name,
+        name,
       }));
     }
     const byLabel = this.byLabel();

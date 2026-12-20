@@ -55,3 +55,5 @@ procedures are freeform. See
 **Provider allow-list.** A CSV of `code,provider` lines (one per pair, `#` comments, optional header) is merged
 into the exported catalogue as `modalityProvider` concept properties:
 `pnpm catalog:providers data/procedures.fhir.json allowlist.csv [out.json]` (overwrites the input without `out.json`; idempotent).
+The committed list is `data/modalityProviders.csv`; rerun it after every ILuVI export:
+`pnpm catalog:providers data/procedures.fhir.json data/modalityProviders.csv`.

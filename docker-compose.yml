@@ -127,7 +127,7 @@ services:
   # Needs AetioReferral >= 0.0.2, the first release with the gRPC server.
   aetioreferral:
     profiles: [REFERRAL]
-    image: ghcr.io/janthoxo/aetioreferral/server:0.0.2
+    image: ghcr.io/janthoxo/aetioreferral/server:0.0.3
     command: ["grpc", "--host", "0.0.0.0", "--port", "50051"]
     ports:
       - "50052:50051" # host 50052: aetioecg has 50051

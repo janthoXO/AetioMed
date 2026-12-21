@@ -90,6 +90,10 @@ function buildProcedureResultPlanSchema(
  *   good: "Chest X-ray: consolidation of the left lower lobe with air bronchograms"
  *   bad:  "chest x-ray image"
  *
+ * Findings only, never an interpretation: no impression, no diagnosis named.
+ * Reading the findings is the student's job; `alt` reaches them as screen-reader
+ * text, a PDF title or a text fallback.
+ *
  * No test catches a bad one; solver just can't solve. See
  * `PlannedProcedureSchema` in `models/Procedure.ts`.
  */
@@ -126,17 +130,16 @@ These procedures were chosen by a separate, BLINDED solver who does not know the
       "Rules",
       `- Provide exactly one plan entry per procedure in the batch, keyed by its exact label.
 - Each plan's "alt" MUST be a self-contained statement of the clinical finding, not a bare label — a later step renders bytes from "alt" alone, without seeing anything else you produced; give the "text" provider an empty input object. Write "Chest X-ray: consolidation of the left lower lobe with air bronchograms", not "chest x-ray image".
-- Each finding must be clinically consistent with the true diagnosis. Use specific, realistic medical findings (e.g., exact lab values, imaging descriptions). Keep each finding concise (1–3 sentences).
+- Each finding must be clinically consistent with the true diagnosis. Use specific, realistic medical findings (e.g., exact lab values, imaging descriptions, ECG rhythm, rate, intervals and waveforms). Keep each finding concise (1–3 sentences).
 - Prefer a single request against the "text" provider per procedure, unless another available provider would clearly add value.
 - Judge "relevance" relative to the TRUE diagnosis, not the blinded solver's reasoning:
   - "obligatory": essential to establishing or confirming this diagnosis.
   - "optional": clinically reasonable and supportive, but not required for this diagnosis.
   - "contraindicated": not indicated, or potentially harmful/misleading, given this diagnosis — even if the blinded solver had a reasonable reason to order it without knowing the diagnosis.
 - Results are reports to the physician who ordered them: no advice such as "discuss with your doctor".
-- Laboratory results: value, unit, reference range and a high/low flag; no interpretation. Where a procedure lists a reference range, report it in that unit and flag against that range.
-- Imaging and other reports: findings, then an impression. Name the true diagnosis only in the impression of a procedure that is diagnostic for it, hedged as the results strategy specifies (e.g. "consistent with ...", "most likely ..., differential ...", or non-committal). Never name it in passing in any other procedure, and never negate it ("no evidence of <true diagnosis>").
+- Describe findings only, never interpret them: no impression, assessment or conclusion, and no diagnosis named, true or alternative — neither asserted ("consistent with ...", "suggestive of ...") nor ruled out ("no evidence of ..."). Interpreting the findings is the student's task. Write "absent P waves, irregularly irregular RR intervals, ventricular rate about 120/min", not "atrial fibrillation".
+- Laboratory results: value, unit, reference range and a high/low flag. Where a procedure lists a reference range, report it in that unit and flag against that range.
 - A report may state its clinical question only by echoing a diagnosis already named in the patient presentation verbatim, or at symptom level. Never state a suspicion of your own.
-- "No evidence of <X>" is fine for a diagnosis named in the presentation or for any alternative, never for the true diagnosis.
 - Return ONLY the JSON object, no additional text like prefix or suffix.`
     ),
 
@@ -153,7 +156,7 @@ ${renderSchemaForPrompt(schema)}`
     section(
       "Results strategy",
       proceduresStrategy &&
-        `From the case blueprint, written knowing the diagnosis. Follow it, including any difficulty-driven ambiguity, borderline values or impression hedging it specifies:
+        `From the case blueprint, written knowing the diagnosis. Follow it, including any difficulty-driven ambiguity or borderline values it specifies:
 ${proceduresStrategy}`
     ),
 
@@ -282,7 +285,7 @@ You will be given one or more contents, each the complete facts of one procedure
     section(
       "Rules",
       `- Use specific, professional medical terminology.
-- Render each content into its own text; invent nothing beyond what the content states.
+- Render each content into its own text; invent nothing beyond what the content states, and add no impression, assessment or diagnosis.
 - Return exactly ${contents.length} text(s), in the same order as the contents.
 - Return ONLY the JSON object, no additional text like prefix or suffix.`
     ),

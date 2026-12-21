@@ -16,7 +16,7 @@ const EcgOptionsSchema = z.object({
 export type EcgOptions = z.infer<typeof EcgOptionsSchema>;
 
 const EcgSchema = z.object({
-  mimeType: z.literal("image/svg+xml"),
+  mimeType: z.literal("image/png"),
   image: z.instanceof(Uint8Array),
 });
 
@@ -30,7 +30,7 @@ export type EcgRequest = {
 
 export interface EcgClient {
   listOptions(): Promise<EcgOptions>;
-  /** One 12-lead ECG as SVG bytes. */
+  /** One 12-lead ECG as PNG bytes. */
   getEcg(
     request: EcgRequest,
     signal?: AbortSignal
@@ -53,6 +53,8 @@ export function createGrpcEcgClient(address: string): EcgClient {
     statements,
     sex: sex ? `SEX_${sex.toUpperCase()}` : "SEX_UNSPECIFIED",
     ...(age !== null && { age }),
+    // iluvi stores only parts whose content it can sniff: SVG is refused.
+    format: "IMAGE_FORMAT_PNG",
   });
 
   return {

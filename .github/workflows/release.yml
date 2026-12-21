@@ -16,14 +16,9 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-
       - name: Determine Version
         id: version
-        uses: ./.github/actions/determine-version
+        uses: janthoXO/.github/actions/determine-version@main
 
   package:
     needs: versioning
@@ -42,15 +37,12 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v6
 
-      - name: Download artifact
+      - name: Download Docker Images
         uses: actions/download-artifact@v7
         with:
-          name: docker-image-${{ needs.versioning.outputs.version }}
-          path: ./artifacts
-
-      - name: Load Docker Image
-        run: |
-          docker load -i ./artifacts/aetiomed-${{ needs.versioning.outputs.version }}.tar
+          pattern: docker-image-${{ needs.versioning.outputs.version }}-*
+          merge-multiple: true
+          path: ./images # not attached to the GitHub release
 
       - name: Login to GitHub Container Registry
         uses: docker/login-action@v3
@@ -60,27 +52,27 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Publish to GHCR
+        # Push each platform under -<arch>, then join them into one multi-arch tag.
         run: |
-          IMAGE_ID=ghcr.io/${{ github.repository }}/server
-          # Change all uppercase to lowercase
-          IMAGE_ID=$(echo $IMAGE_ID | tr '[A-Z]' '[a-z]')
-          VERSION=${{ needs.versioning.outputs.version }}
+          # GHCR image names must be lowercase.
+          IMAGE_ID=$(echo "ghcr.io/${{ github.repository }}/server" | tr '[:upper:]' '[:lower:]')
+          VERSION="${{ needs.versioning.outputs.version }}"
 
-          echo IMAGE_ID=$IMAGE_ID
-          echo VERSION=$VERSION
+          SOURCES=()
+          for arch in amd64 arm64; do
+            docker load -i "./images/aetiomed-$VERSION-$arch.tar"
+            docker tag "aetiomed:$VERSION-$arch" "$IMAGE_ID:$VERSION-$arch"
+            docker push "$IMAGE_ID:$VERSION-$arch"
+            SOURCES+=("$IMAGE_ID:$VERSION-$arch")
+          done
 
-          docker tag aetiomed:$VERSION $IMAGE_ID:$VERSION
-          docker tag aetiomed:$VERSION $IMAGE_ID:latest
-
-          docker push $IMAGE_ID:$VERSION
-          docker push $IMAGE_ID:latest
+          docker buildx imagetools create -t "$IMAGE_ID:$VERSION" -t "$IMAGE_ID:latest" "${SOURCES[@]}"
 
       - name: Create Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ needs.versioning.outputs.version }}
           name: v${{ needs.versioning.outputs.version }}
-          files: ./artifacts/*.tar
           generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

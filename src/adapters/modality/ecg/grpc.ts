@@ -26,6 +26,8 @@ export type EcgRequest = {
   statements: string[];
   sex: "male" | "female" | null;
   age: number | null;
+  /** Ventricular rate in bpm; AetioECG picks the closest record. */
+  heartRate: number | null;
 };
 
 export interface EcgClient {
@@ -49,10 +51,11 @@ export function createGrpcEcgClient(address: string): EcgClient {
     DEADLINE_MS
   );
 
-  const wire = ({ statements, sex, age }: EcgRequest) => ({
+  const wire = ({ statements, sex, age, heartRate }: EcgRequest) => ({
     statements,
     sex: sex ? `SEX_${sex.toUpperCase()}` : "SEX_UNSPECIFIED",
     ...(age !== null && { age }),
+    ...(heartRate !== null && { heartRate }),
     // iluvi stores only parts whose content it can sniff: SVG is refused.
     format: "IMAGE_FORMAT_PNG",
   });

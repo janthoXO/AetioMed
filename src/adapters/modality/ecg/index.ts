@@ -56,6 +56,15 @@ export function ecgProvider(
         .max(120)
         .nullable()
         .describe("The patient's age in years; null if unknown"),
+      heartRate: z
+        .number()
+        .int()
+        .min(20)
+        .max(250)
+        .nullable()
+        .describe(
+          "Ventricular rate in beats per minute: the rate this part's alt states; null only if the alt states none"
+        ),
     }),
     // A server without CheckEcg throws UNIMPLEMENTED: "cannot tell", plan trusted.
     validate: (batch, context) =>
@@ -105,7 +114,7 @@ export const ecgModule: ModalityProviderModule<typeof EnvSchema, EcgOptions> = {
     procedureResult: {
       mode: "optional",
       description:
-        "A real recorded 12-lead ECG as an image, showing the SCP-ECG statements in its input. Only for an ECG procedure; its alt states the ECG findings (rhythm, rate, axis, intervals, ST/T changes) matching those statements.",
+        "A real recorded 12-lead ECG as an image, showing the SCP-ECG statements in its input. Only for an ECG procedure; its alt states the ECG findings (rhythm, rate, axis, intervals, ST/T changes) matching those statements, and its input's heartRate is the rate the alt states.",
     },
   },
   env: EnvSchema,

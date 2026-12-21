@@ -68,6 +68,9 @@ message EcgRequest {
   optional uint32 seed = 4;
   // Encoding of Ecg.image; unspecified means SVG. Does not change which ECG is chosen.
   ImageFormat format = 5;
+  // Preferred ventricular rate in beats per minute; the closest record (in 10 bpm steps) among those with
+  // the fewest extra findings wins. A preference, not a filter.
+  optional uint32 heart_rate = 6;
 }
 
 // Where the ECG comes from, for attribution (PTB-XL is CC BY 4.0).
@@ -90,6 +93,9 @@ message Ecg {
   optional uint32 age = 5;
   uint32 seed = 6;
   Attribution attribution = 7;
+  // Ventricular rate of the ECG in beats per minute, as measured by the source (PTB-XL: GE 12SL via PTB-XL+).
+  // Unset when the source does not know it.
+  optional uint32 heart_rate = 8;
 }
 
 // CheckEcg's answer.

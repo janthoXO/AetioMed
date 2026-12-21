@@ -68,13 +68,19 @@ describe("ecgModule", () => {
         statements: ["STEMI"],
         sex: null,
         age: null,
+        heartRate: null,
       }).success
     ).toBe(false);
 
     const [png] = await provider.render(
       [
         {
-          input: { statements: ["AFIB"], sex: "female", age: 67 },
+          input: {
+            statements: ["AFIB"],
+            sex: "female",
+            age: 67,
+            heartRate: 120,
+          },
           alt: "AF",
         },
       ],
@@ -85,6 +91,7 @@ describe("ecgModule", () => {
       statements: ["AFIB"],
       sex: "SEX_FEMALE",
       age: 67,
+      heartRate: 120,
       format: "IMAGE_FORMAT_PNG",
     });
   });
@@ -92,8 +99,13 @@ describe("ecgModule", () => {
   it("validates over the real contract: null when servable, else the reason", async () => {
     const options = await ecgModule.probe!(env);
     const provider = ecgModule.create(env, {} as never, "ECG.", options);
-    const one = { statements: ["AFIB"], sex: null, age: null };
-    const two = { statements: ["AFIB", "STACH"], sex: null, age: null };
+    const one = { statements: ["AFIB"], sex: null, age: null, heartRate: null };
+    const two = {
+      statements: ["AFIB", "STACH"],
+      sex: null,
+      age: null,
+      heartRate: null,
+    };
     expect(
       await provider.validate!(
         [
@@ -128,7 +140,12 @@ describe("ecgModule", () => {
       },
       "ECG."
     );
-    const input = { statements: ["AFIB", "STACH"], sex: null, age: null };
+    const input = {
+      statements: ["AFIB", "STACH"],
+      sex: null,
+      age: null,
+      heartRate: null,
+    };
     await provider.render([{ input, alt: "AF" }], {});
     expect(asked).toEqual([["AFIB", "STACH"], ["AFIB"]]);
   });

@@ -66,7 +66,7 @@ export function createGrpcEcgClient(address: string): EcgClient {
       const check = EcgCheckSchema.parse(
         await call("CheckEcg", wire(request), signal)
       );
-      return check.available ? null : check.reason;
+      return check.available ? null : check.reason || "unavailable";
     },
     close,
   };

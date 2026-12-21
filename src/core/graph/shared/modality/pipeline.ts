@@ -177,6 +177,7 @@ export async function checkPlan(
             );
         });
       } catch (error) {
+        if (ctx?.signal?.aborted) throw error; // cancelled, not "cannot tell"
         log.warn(
           `[modality] provider "${providerId}" could not validate its plan (${
             error instanceof Error ? error.message : String(error)

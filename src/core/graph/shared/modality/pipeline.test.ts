@@ -320,6 +320,21 @@ describe("checkPlan / assertPlanRenderable", () => {
     expect(warn).toHaveBeenCalledOnce();
   });
 
+  it("rethrows a validate error when the request was cancelled", async () => {
+    const warn = vi.fn();
+    const controller = new AbortController();
+    controller.abort();
+    await expect(
+      checkPlan(
+        [validating(new Error("aborted"))],
+        plan,
+        { signal: controller.signal },
+        { info() {}, warn, error() {} }
+      )
+    ).rejects.toThrow("aborted");
+    expect(warn).not.toHaveBeenCalled();
+  });
+
   it("throws unless it is the last attempt, then warns and resolves", async () => {
     const providers = [validating(["bad"])];
     await expect(

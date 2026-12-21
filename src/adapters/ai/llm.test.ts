@@ -87,6 +87,105 @@ describe("chatModelLlmPort", () => {
     expect(tokens).toBeLessThan(10);
   });
 
+  it("structured: allowBoundedRepeats lets repeated items finish on a maxItems-bounded schema", async () => {
+    const repeated = Array.from(
+      { length: 20 },
+      () => "Serum chemistry > Sodium"
+    );
+    const stream = JSON.stringify({ reasoning: null, procedures: repeated });
+    const invoke = vi.fn(
+      async (
+        _messages,
+        options: {
+          signal: AbortSignal;
+          callbacks: { handleLLMNewToken(t: string): void }[];
+        }
+      ) => {
+        for (let i = 0; i < stream.length; i += 8) {
+          if (options.signal.aborted) throw new Error("Aborted");
+          options.callbacks[0]!.handleLLMNewToken(stream.slice(i, i + 8));
+        }
+        return { reasoning: null, procedures: repeated };
+      }
+    );
+    const boundedSchema = z.object({
+      reasoning: z.string().nullable(),
+      procedures: z.array(z.string()).min(1).max(20),
+    });
+
+    const { port: allowedPort } = fakePort(invoke);
+    await expect(
+      allowedPort.structured(
+        { ...call, allowBoundedRepeats: true },
+        prompt,
+        boundedSchema
+      )
+    ).resolves.toEqual({ reasoning: null, procedures: repeated });
+
+    const { port: strictPort } = fakePort(invoke);
+    await expect(
+      strictPort.structured(call, prompt, boundedSchema)
+    ).rejects.toBeInstanceOf(RepetitionLoopError);
+  });
+
+  it("structured: allowBoundedRepeats still aborts single-string loops and unbounded arrays", async () => {
+    const streamTokens = (tokens: string[]) =>
+      vi.fn(
+        async (
+          _messages,
+          options: {
+            signal: AbortSignal;
+            callbacks: { handleLLMNewToken(t: string): void }[];
+          }
+        ) => {
+          for (const t of tokens) {
+            if (options.signal.aborted) throw new Error("Aborted");
+            options.callbacks[0]!.handleLLMNewToken(t);
+          }
+          return { reasoning: "ok", procedures: ["a"] };
+        }
+      );
+
+    // Loop inside `reasoning` on a bounded schema is still caught.
+    const { port: reasoningPort } = fakePort(
+      streamTokens([
+        '{"reasoning":"',
+        ...Array.from(
+          { length: 10 },
+          () => "The patient has persistent fever and chills. "
+        ),
+      ])
+    );
+    await expect(
+      reasoningPort.structured(
+        { ...call, allowBoundedRepeats: true },
+        prompt,
+        z.object({
+          reasoning: z.string().nullable(),
+          procedures: z.array(z.string()).min(1).max(20),
+        })
+      )
+    ).rejects.toBeInstanceOf(RepetitionLoopError);
+
+    // Any unbounded array in the schema disables allowBoundedRepeats.
+    const { port: unboundedPort } = fakePort(
+      streamTokens([
+        '{"reasoning":null,"procedures":[',
+        ...Array.from({ length: 10 }, () => '"Serum chemistry > Sodium",'),
+      ])
+    );
+    await expect(
+      unboundedPort.structured(
+        { ...call, allowBoundedRepeats: true },
+        prompt,
+        z.object({
+          reasoning: z.string().nullable(),
+          procedures: z.array(z.string()).min(1),
+        })
+      )
+    ).rejects.toBeInstanceOf(RepetitionLoopError);
+  });
+
   it("structured: throws on a non-object root before calling the model", async () => {
     const invoke = vi.fn();
     const { port } = fakePort(invoke);

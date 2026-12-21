@@ -67,6 +67,8 @@ const DIAGNOSE_RULE = `- "diagnose": Commit to a diagnosis only when all of thes
  * Written after it, the list ran on through one category until the context
  * (or the cap, PICK_MAX) was full.
  */
+const MAX_RETRIES = 2;
+
 const reasoning = z.string().nullable().describe("brief clinical reasoning");
 
 /**
@@ -200,8 +202,14 @@ ${renderSchemaForPrompt(
     const result = await retry(
       async (attempt, previousError) => {
         // Balanced: clinical decision-making; lower temperature keeps picks focused.
+        // On the final attempt, allow repeated array elements so PICK_MAX ends
+        // the list cleanly and `candidates.assemble` deduplicates it.
         const res = await runtime.llm.structured(
-          { role: "generator", temperature: "balanced" },
+          {
+            role: "generator",
+            temperature: "balanced",
+            allowBoundedRepeats: attempt === MAX_RETRIES,
+          },
           {
             system: systemPrompt,
             user: userPrompt + errorFeedback(previousError),
@@ -217,7 +225,7 @@ ${renderSchemaForPrompt(
 
         return res;
       },
-      2,
+      MAX_RETRIES,
       0,
       (error, attempt) => {
         const msg = `[GenerateBlindedProcedureStep] Attempt ${attempt} failed: ${error.message}`;
@@ -326,8 +334,14 @@ ${renderSchemaForPrompt(buildBridgePickSchema(candidates.promptSchema()))}`
     const rawProcedures = await retry(
       async (attempt, previousError) => {
         // Balanced: want the most standard confirmatory procedures.
+        // On the final attempt, allow repeated array elements so PICK_MAX ends
+        // the list cleanly and `candidates.assemble` deduplicates it.
         const res = await runtime.llm.structured(
-          { role: "generator", temperature: "balanced" },
+          {
+            role: "generator",
+            temperature: "balanced",
+            allowBoundedRepeats: attempt === MAX_RETRIES,
+          },
           {
             system: systemPrompt,
             user: userPrompt + errorFeedback(previousError),
@@ -343,7 +357,7 @@ ${renderSchemaForPrompt(buildBridgePickSchema(candidates.promptSchema()))}`
 
         return res.procedures;
       },
-      2,
+      MAX_RETRIES,
       0,
       (error, attempt) => {
         const msg = `[PickBridgeProcedures] Attempt ${attempt} failed: ${error.message}`;

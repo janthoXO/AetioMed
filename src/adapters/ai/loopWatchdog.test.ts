@@ -1,9 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { createLoopWatchdog } from "./loopWatchdog.js";
+import {
+  createLoopWatchdog,
+  LOOP_LIMITS,
+  type LoopWatchdogOptions,
+} from "./loopWatchdog.js";
 
 /** Feeds `text` in small token-like chunks; first detection or null. */
-function run(text: string, chunk = 4) {
-  const watchdog = createLoopWatchdog();
+function run(text: string, chunk = 4, options?: LoopWatchdogOptions) {
+  const watchdog = createLoopWatchdog(LOOP_LIMITS, options);
   for (let i = 0; i < text.length; i += chunk) {
     const hit = watchdog.feed(text.slice(i, i + chunk));
     if (hit) return { ...hit, at: i };
@@ -83,5 +87,72 @@ describe("createLoopWatchdog", () => {
   it("sees a loop across any chunking", () => {
     const text = "[" + '"pleuritic chest pain on the left",'.repeat(20);
     for (const chunk of [1, 3, 7, 50]) expect(run(text, chunk)).not.toBeNull();
+  });
+
+  it("passes distinct labels sharing a long category prefix", () => {
+    const labels = [
+      "Serum chemistry > Sodium",
+      "Serum chemistry > Potassium",
+      "Serum chemistry > Chloride",
+      "Serum chemistry > Bicarbonate",
+      "Serum chemistry > Creatinine",
+      "Serum chemistry > Urea nitrogen",
+      "Serum chemistry > Total bilirubin",
+      "Serum chemistry > Alkaline phosphatase",
+      "Serum chemistry > Alanine aminotransferase",
+      "Serum chemistry > Aspartate aminotransferase",
+    ];
+    expect(run(JSON.stringify({ procedures: labels }))).toBeNull();
+  });
+
+  it("allowBoundedRepeats ignores repeated array elements across quotes", () => {
+    const item = '"Serum chemistry > Sodium",';
+    expect(
+      run('{"procedures":[' + item.repeat(20), 4, { allowBoundedRepeats: true })
+    ).toBeNull();
+    const pair = '"Serum chemistry > Sodium","Serum chemistry > Potassium",';
+    expect(
+      run('{"procedures":[' + pair.repeat(20), 4, { allowBoundedRepeats: true })
+    ).toBeNull();
+    // Unescaped quote preceded by an escaped backslash still crosses a boundary.
+    const backslashEnd = '"Serum chemistry > Sodium\\\\",';
+    expect(
+      run('{"procedures":[' + backslashEnd.repeat(20), 4, {
+        allowBoundedRepeats: true,
+      })
+    ).toBeNull();
+  });
+
+  it("allowBoundedRepeats still catches repeats inside a single string literal", () => {
+    const prose = "The patient has persistent fever and chills. ";
+    expect(
+      run('{"reasoning":"' + prose.repeat(10), 4, { allowBoundedRepeats: true })
+    ).toMatchObject({ kind: "repeat" });
+
+    // Escaped quotes inside a single string do not cross a JSON string boundary.
+    const withEscapedQuotes =
+      'The patient reports \\"persistent fever and chills\\" daily. ';
+    expect(
+      run('{"reasoning":"' + withEscapedQuotes.repeat(10), 4, {
+        allowBoundedRepeats: true,
+      })
+    ).toMatchObject({ kind: "repeat" });
+
+    // Even when a chunk boundary splits between `\` and `"` inside the string.
+    const unit = '\\"alpha beta gamma delta epsilon zeta\\"';
+    expect(
+      run('{"reasoning":"' + unit.repeat(10), 1, { allowBoundedRepeats: true })
+    ).toMatchObject({ kind: "repeat" });
+  });
+
+  it("allowBoundedRepeats still catches a whitespace runaway", () => {
+    let seed = 1;
+    const ws = Array.from({ length: 500 }, () => {
+      seed = (seed * 48271) % 2147483647;
+      return " \n\t"[seed % 3];
+    }).join("");
+    expect(
+      run('{"procedures": [' + ws, 4, { allowBoundedRepeats: true })
+    ).toMatchObject({ kind: "whitespace" });
   });
 });

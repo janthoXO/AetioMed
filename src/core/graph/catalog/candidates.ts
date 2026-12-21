@@ -152,20 +152,17 @@ ${renderTree(this.tree, this.labels)}`
   }
 
   assemble(pick: unknown): ProcedureRef[] {
+    // A repeated label is one order (both catalogue and freeform).
+    const labels = [...new Set((pick as string[] | undefined) ?? [])];
     if (!this.tree) {
-      return ((pick as string[] | undefined) ?? []).map((name) => ({
-        path: [],
-        name,
-      }));
+      return labels.map((name) => ({ path: [], name }));
     }
     const byLabel = this.byLabel();
-    // A repeated label is one order; an unknown one is dropped.
-    return [...new Set((pick as string[] | undefined) ?? [])].flatMap(
-      (label) => {
-        const ref = byLabel.get(label);
-        return ref ? [ref] : [];
-      }
-    );
+    // An unknown label is dropped.
+    return labels.flatMap((label) => {
+      const ref = byLabel.get(label);
+      return ref ? [ref] : [];
+    });
   }
 }
 

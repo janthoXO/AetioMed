@@ -10,6 +10,7 @@ import { InMemoryLabelCatalog } from "@/adapters/catalog/labels/index.js";
 import { InMemoryOutlineHeadingCatalog } from "@/adapters/catalog/outlineHeadings/index.js";
 import { InMemoryDiagnosisCatalog } from "@/adapters/catalog/diagnosis/index.js";
 import { CatalogPick } from "./catalogPick.js";
+import { pickBridgeProcedures } from "./gateway.js";
 
 /** Records every call's messages; replies from `responses` in order. */
 class CapturingChatModel extends FakeListChatModel {
@@ -151,5 +152,82 @@ describe("CatalogPick.nextStep", () => {
     });
     expect(model.calls).toHaveLength(2);
     expect(move).toMatchObject({ supportingResult: "HbA1c" });
+  });
+
+  it("enables allowBoundedRepeats only on the final retry for nextStep and bridge picks", async () => {
+    function spyRuntime(model: CapturingChatModel) {
+      const llmCalls: Array<{ allowBoundedRepeats?: boolean }> = [];
+      const baseLlm = chatModelLlmPort(() => model);
+      const llm: GraphRuntime["llm"] = {
+        structured(call, prompt, schema, context) {
+          llmCalls.push(call);
+          return baseLlm.structured(call, prompt, schema, context);
+        },
+        text: baseLlm.text.bind(baseLlm),
+      };
+      const runtime: GraphRuntime = {
+        llm,
+        catalogs: {
+          procedures: new InMemoryProcedureCatalog({
+            procedures: [{ name: "Vitals" }, { name: "HbA1c" }],
+            categories: [],
+          }),
+          anamnesis: new InMemoryAnamnesisCatalog(),
+          labels: new InMemoryLabelCatalog(),
+          outlineHeadings: new InMemoryOutlineHeadingCatalog(),
+          diagnosis: new InMemoryDiagnosisCatalog(),
+        },
+        log: { info() {}, warn() {}, error() {} },
+        clock: () => new Date("2024-01-01T00:00:00.000Z"),
+      };
+      return { runtime, llmCalls };
+    }
+
+    const order = (procedures: string[]) =>
+      JSON.stringify({
+        reasoning: null,
+        step: { action: "procedure", procedures },
+      });
+    const stepModel = new CapturingChatModel({
+      responses: [order([]), order([]), order(["Vitals", "Vitals"])],
+    });
+    const step = spyRuntime(stepModel);
+    const move = await new CatalogPick(step.runtime, []).nextStep({
+      ...view,
+      previousProcedures: [],
+    });
+    expect(step.llmCalls.map((c) => c.allowBoundedRepeats)).toEqual([
+      false,
+      false,
+      true,
+    ]);
+    expect(move).toMatchObject({
+      action: "order",
+      procedures: [{ path: [], name: "Vitals" }],
+    });
+
+    const bridgePick = (procedures: string[]) =>
+      JSON.stringify({ reasoning: null, procedures });
+    const bridgeModel = new CapturingChatModel({
+      responses: [
+        bridgePick([]),
+        bridgePick([]),
+        bridgePick(["HbA1c", "HbA1c"]),
+      ],
+    });
+    const bridge = spyRuntime(bridgeModel);
+    const picked = await pickBridgeProcedures(
+      bridge.runtime,
+      bridge.runtime.catalogs.procedures.candidates(),
+      view.presentation,
+      { name: "Diabetes", icdCode: "5A11" },
+      []
+    );
+    expect(bridge.llmCalls.map((c) => c.allowBoundedRepeats)).toEqual([
+      false,
+      false,
+      true,
+    ]);
+    expect(picked).toEqual([{ path: [], name: "HbA1c" }]);
   });
 });

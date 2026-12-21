@@ -54,7 +54,17 @@ export interface LlmPort {
    * carries the `llmConfig` override (`ALLOW_LLMS` pick) and the abort signal.
    */
   structured<S extends z.ZodObject>(
-    call: { role: LlmRole; temperature: LlmTemperature },
+    call: {
+      role: LlmRole;
+      temperature: LlmTemperature;
+      /**
+       * When true and every array in the schema declares `maxItems`, the loop
+       * watchdog allows repeated JSON elements so bounded arrays terminate cleanly
+       * (for deduplication on the final retry) while still aborting whitespace
+       * runaways and loops inside a single unbounded string field.
+       */
+      allowBoundedRepeats?: boolean;
+    },
     prompt: { system: string; user: string },
     schema: S & PortableCheck<S>,
     context?: RequestContext

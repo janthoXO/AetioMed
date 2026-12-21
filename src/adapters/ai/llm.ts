@@ -40,6 +40,47 @@ export function createLlmPort(config: Config): LlmPort {
 
 const OLLAMA_NUM_CTX = 16384;
 
+/** True when every array node in the portable JSON Schema declares `maxItems`. */
+function allArraysBounded(schema: Record<string, unknown>): boolean {
+  if (!schema || typeof schema !== "object") return true;
+  const isArray =
+    schema.type === "array" ||
+    (Array.isArray(schema.type) && schema.type.includes("array"));
+  if (isArray && schema.maxItems === undefined) return false;
+  if (schema.properties) {
+    for (const child of Object.values(
+      schema.properties as Record<string, Record<string, unknown>>
+    )) {
+      if (!allArraysBounded(child)) return false;
+    }
+  }
+  if (Array.isArray(schema.items)) {
+    for (const child of schema.items as Record<string, unknown>[]) {
+      if (!allArraysBounded(child)) return false;
+    }
+  } else if (schema.items && typeof schema.items === "object") {
+    if (!allArraysBounded(schema.items as Record<string, unknown>))
+      return false;
+  }
+  for (const key of ["anyOf", "oneOf", "allOf"] as const) {
+    if (schema[key]) {
+      for (const child of schema[key] as Record<string, unknown>[]) {
+        if (!allArraysBounded(child)) return false;
+      }
+    }
+  }
+  for (const key of ["$defs", "definitions"] as const) {
+    if (schema[key]) {
+      for (const child of Object.values(
+        schema[key] as Record<string, Record<string, unknown>>
+      )) {
+        if (!allArraysBounded(child)) return false;
+      }
+    }
+  }
+  return true;
+}
+
 /** `LlmPort` over any LangChain chat-model factory. Real port uses `getLLM`; tests pass a fake model. */
 export function chatModelLlmPort(
   modelFor: (
@@ -49,7 +90,11 @@ export function chatModelLlmPort(
 ): LlmPort {
   return {
     async structured<S extends z.ZodObject>(
-      call: { role: LlmRole; temperature: LlmTemperature },
+      call: {
+        role: LlmRole;
+        temperature: LlmTemperature;
+        allowBoundedRepeats?: boolean;
+      },
       prompt: { system: string; user: string },
       schema: S,
       context?: RequestContext
@@ -61,7 +106,9 @@ export function chatModelLlmPort(
       );
       // Streamed tokens go through the loop watchdog; a loop aborts the call
       // and surfaces as RepetitionLoopError for the gateway's retry.
-      const watchdog = createLoopWatchdog();
+      const allowBoundedRepeats =
+        call.allowBoundedRepeats === true && allArraysBounded(portable);
+      const watchdog = createLoopWatchdog(undefined, { allowBoundedRepeats });
       const stop = new AbortController();
       let loop: ReturnType<typeof watchdog.feed> = null;
       const result = await modelFor(call, context?.llmConfig)

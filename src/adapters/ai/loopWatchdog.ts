@@ -18,7 +18,35 @@ export const LOOP_LIMITS = {
   window: 2000,
 };
 
-export function createLoopWatchdog(limits = LOOP_LIMITS) {
+export interface LoopWatchdogOptions {
+  /**
+   * Ignore repeats whose repeating unit crosses a JSON string boundary (contains
+   * an unescaped `"`). Only enable when every array in the output schema is
+   * bounded by `maxItems`; whitespace runaways and loops inside a single
+   * unbounded string are still caught.
+   */
+  allowBoundedRepeats?: boolean;
+}
+
+function isEscaped(text: string, index: number): boolean {
+  let backslashes = 0;
+  for (let i = index - 1; i >= 0 && text.charCodeAt(i) === 92; i--) {
+    backslashes++;
+  }
+  return backslashes % 2 === 1;
+}
+
+function hasUnescapedQuote(text: string, start: number): boolean {
+  for (let i = start; i < text.length; i++) {
+    if (text.charCodeAt(i) === 34 && !isEscaped(text, i)) return true;
+  }
+  return false;
+}
+
+export function createLoopWatchdog(
+  limits = LOOP_LIMITS,
+  options?: LoopWatchdogOptions
+) {
   let buffer = "";
   let blank = 0;
   return {
@@ -43,7 +71,15 @@ export function createLoopWatchdog(limits = LOOP_LIMITS) {
           buffer.charCodeAt(n - i) === buffer.charCodeAt(n - i - p)
         )
           i++;
-        if (i > span) return { kind: "repeat", snippet: buffer.slice(-p) };
+        if (i > span) {
+          if (
+            options?.allowBoundedRepeats &&
+            hasUnescapedQuote(buffer, n - p)
+          ) {
+            continue;
+          }
+          return { kind: "repeat", snippet: buffer.slice(-p) };
+        }
       }
       return null;
     },

@@ -589,7 +589,11 @@ rejects these at compile time (`PortableIssue`, `runtime.ts`; checks in `runtime
 deltas (`providerSchemas.ts`, `structuredVia`'s `transformSchema`). Every structured call's token
 stream passes a loop watchdog (`loopWatchdog.ts`): a long whitespace run or a ≥32-char unit
 repeated 3× aborts the call with `RepetitionLoopError`, which the gateway's `retry` feeds back
-into the prompt — open-ended arrays get no arbitrary `maxItems`. `translateRecordKeyed` sends ids
+into the prompt — open-ended arrays get no arbitrary `maxItems`. When a caller opts in with
+`allowBoundedRepeats: true` and every array in the portable schema declares `maxItems` (used on
+the final retry of procedure picking where `PICK_MAX` bounds the list and `assemble()`
+deduplicates), repeats spanning JSON string boundaries are allowed while whitespace runaways and
+loops inside a single unbounded string field are still aborted. `translateRecordKeyed` sends ids
 `"0".."n-1"` as grammar keys and the caller's keys as prompt context.
 
 **LLM roles** (the `call` argument of `LlmPort.structured`/`text`, `src/core/graph/runtime.ts`) model two independent dimensions per call: `role` (`generator` | `judge` | `translator` — each independently configurable, e.g. a small local model generating against a stronger judge) and `temperature` (a fixed policy class, not configuration: `deterministic` = 0.1, `balanced` = 0.4, `creative` = 0.7, read from `adapters/ai/llm.ts`). Every call site's role/temperature pairing is fixed by what it does, not by config. Judges (`02-outline/gateway.ts`, `matchDiagnosis` in `04-case/02-procedures/match.gateway.ts`) and translators (`01-translate-in/gateway.ts`, `shared/translation/translate.ts`, the from-English translation tools) are the two roles that diverge from `generator`, which is everything else, including `generateSymptomsOneShot` (clinical content generation, not translation).

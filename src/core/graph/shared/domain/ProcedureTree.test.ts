@@ -186,12 +186,16 @@ describe("ProcedureCandidatesImpl over a tree", () => {
     ).toBe(true);
   });
 
-  it("freeform: invented names come back at the root, at least one", () => {
+  it("freeform: invented names come back at the root, at least one, deduplicated", () => {
     const freeform = new ProcedureCandidatesImpl(undefined);
     expect(freeform.render()).toBeUndefined();
     expect(freeform.grammar().safeParse([]).success).toBe(false);
     expect(freeform.assemble(["Anything"])).toEqual([
       { path: [], name: "Anything" },
+    ]);
+    expect(freeform.assemble(["CBC", "HbA1c", "CBC", "HbA1c"])).toEqual([
+      { path: [], name: "CBC" },
+      { path: [], name: "HbA1c" },
     ]);
   });
 });

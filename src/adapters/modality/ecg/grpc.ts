@@ -20,6 +20,8 @@ const EcgSchema = z.object({
   image: z.instanceof(Uint8Array),
 });
 
+const EcgCheckSchema = z.object({ available: z.boolean(), reason: z.string() });
+
 export type EcgRequest = {
   statements: string[];
   sex: "male" | "female" | null;
@@ -33,6 +35,8 @@ export interface EcgClient {
     request: EcgRequest,
     signal?: AbortSignal
   ): Promise<Uint8Array<ArrayBuffer>>;
+  /** null when GetEcg would serve the request (an index lookup), else why not. */
+  checkEcg(request: EcgRequest, signal?: AbortSignal): Promise<string | null>;
   close(): void;
 }
 
@@ -45,22 +49,24 @@ export function createGrpcEcgClient(address: string): EcgClient {
     DEADLINE_MS
   );
 
+  const wire = ({ statements, sex, age }: EcgRequest) => ({
+    statements,
+    sex: sex ? `SEX_${sex.toUpperCase()}` : "SEX_UNSPECIFIED",
+    ...(age !== null && { age }),
+  });
+
   return {
     listOptions: async () =>
       EcgOptionsSchema.parse(await call("ListOptions", {})),
-    getEcg: async ({ statements, sex, age }, signal) => {
-      const ecg = EcgSchema.parse(
-        await call(
-          "GetEcg",
-          {
-            statements,
-            sex: sex ? `SEX_${sex.toUpperCase()}` : "SEX_UNSPECIFIED",
-            ...(age !== null && { age }),
-          },
-          signal
-        )
-      );
+    getEcg: async (request, signal) => {
+      const ecg = EcgSchema.parse(await call("GetEcg", wire(request), signal));
       return new Uint8Array(ecg.image); // copy: a Buffer may share a pooled ArrayBuffer
+    },
+    checkEcg: async (request, signal) => {
+      const check = EcgCheckSchema.parse(
+        await call("CheckEcg", wire(request), signal)
+      );
+      return check.available ? null : check.reason;
     },
     close,
   };

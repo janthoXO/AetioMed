@@ -720,6 +720,10 @@ interface ModalityProvider<I = unknown> {
     batch: { input: I; alt: string; hint?: string }[], // hint: render-level refine (#272)
     ctx: RenderContext
   ): Promise<Uint8Array<ArrayBuffer>[]>;
+  validate?( // optional dry run of render: per item null | why not
+    batch: { input: I; alt: string }[],
+    ctx: RenderContext
+  ): Promise<(string | null)[]>;
 }
 ```
 
@@ -762,8 +766,8 @@ enabled by `CHIEF_COMPLAINT_REFERRAL_LETTER` and requiring `REFERRAL_GRPC_ADDRES
 client over the repo-root `proto/aetioecg/v1/ecg.proto` copy), enabled by `PROCEDURE_RESULT_ECG` and
 requiring `ECG_GRPC_ADDRESS`; its probe calls `ListOptions` and the SCP-ECG codes it returns become
 the planner's enum for `input.statements`. Limit it to ECG procedures with the per-procedure
-`modalityProvider` allow-list (`pnpm catalog:providers`). Runtime failures are
-still logged-and-dropped by `renderPlan`; a timeout/circuit breaker is #260 and per-field input
+`modalityProvider` allow-list (`pnpm catalog:providers`). A render failure has three nets: (1) an optional `validate` (ECG: `CheckEcg`, an index lookup) is
+checked by every planner inside its retry (`assertPlanRenderable`), so the planner sees "this input cannot be rendered" and re-plans; the last attempt keeps the plan, and a throwing `validate` means "cannot tell"; (2) the provider degrades inside itself (ECG's `getEcgDropping` drops trailing statements); (3) `renderPlan` re-renders any part whose provider threw or is unregistered through the field's `text` provider from `alt` (one batch, planned position, warning logged, no marker on the part). A timeout/circuit breaker is #260 and per-field input
 schemas are #261.
 
 **The planner always runs**, so unlike the medical-basis registry there is no

@@ -38,6 +38,15 @@ export interface ModalityProvider<I = unknown> {
     batch: { input: I; alt: string }[],
     ctx: RenderContext
   ): Promise<Uint8Array<ArrayBuffer>[]>;
+  /**
+   * Optional dry run of `render`: per item, in input order, null when it would
+   * render, else why not — fed back to the planner's retry. Absent: the plan is
+   * trusted. A throw means "cannot tell" (logged, plan trusted), never a rejection.
+   */
+  validate?(
+    batch: { input: I; alt: string }[],
+    ctx: RenderContext
+  ): Promise<(string | null)[]>;
 }
 
 /**
@@ -60,5 +69,16 @@ export function defineModalityProvider<I>(
         ctx
       );
     },
+    ...(spec.validate && {
+      validate: (batch, ctx) => {
+        const inputs = spec.inputSchema
+          .array()
+          .parse(batch.map((b) => b.input));
+        return spec.validate!(
+          batch.map((b, i) => ({ input: inputs[i]!, alt: b.alt })),
+          ctx
+        );
+      },
+    }),
   };
 }

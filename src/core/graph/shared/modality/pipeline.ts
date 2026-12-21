@@ -8,6 +8,12 @@ import type {
   RenderContext,
 } from "./ports.js";
 
+/**
+ * Every field registers "text", and it renders `alt` in the request language,
+ * so translate-out's byte-identical `value` rule holds for a fallback part.
+ */
+export const FALLBACK_PROVIDER_ID = "text";
+
 /** One planned request's position in the final, per-unit part arrays. */
 type Slot = { unitKey: string; index: number; request: PlannedPart };
 
@@ -18,9 +24,11 @@ type Slot = { unitKey: string; index: number; request: PlannedPart };
  *
  * ONLY place a `ContentPart` is constructed.
  *
- * Provider throws or unknown id: logged, parts dropped. Unit left with zero
- * parts throws (empty field is invalid). Caller passes its own `Logger`;
- * `GraphRuntime` not reachable here.
+ * Provider throws or unknown id: logged, and its parts re-rendered from `alt`
+ * by the field's "text" provider, in one batch, at their planned positions
+ * (a failed "text" slot is not retried). No "text" provider, or it throws:
+ * logged, parts dropped. Unit left with zero parts throws (empty field is
+ * invalid). Caller passes its own `Logger`; `GraphRuntime` not reachable here.
  */
 export async function renderPlan(
   providers: ModalityProvider<unknown>[],
@@ -28,19 +36,7 @@ export async function renderPlan(
   ctx: RenderContext | undefined,
   log: Logger
 ): Promise<Record<string, ContentPart[]>> {
-  const slots: Slot[] = [];
-  for (const [unitKey, requests] of Object.entries(plan)) {
-    requests.forEach((request, index) =>
-      slots.push({ unitKey, index, request })
-    );
-  }
-
-  const byProvider = new Map<string, Slot[]>();
-  for (const slot of slots) {
-    const forProvider = byProvider.get(slot.request.provider);
-    if (forProvider) forProvider.push(slot);
-    else byProvider.set(slot.request.provider, [slot]);
-  }
+  const byProvider = groupByProvider(plan);
 
   // Pre-sized per unit: failure leaves sparse array, planned order survives.
   const rendered = new Map<string, (ContentPart | undefined)[]>(
@@ -50,40 +46,75 @@ export async function renderPlan(
     ])
   );
 
+  const renderVia = async (
+    provider: ModalityProvider<unknown>,
+    providerSlots: Slot[]
+  ) => {
+    const buffers = await provider.render(
+      providerSlots.map((slot) => ({
+        // Absent only for an empty-input provider (composition.ts).
+        input: slot.request.input ?? {},
+        alt: slot.request.alt,
+      })),
+      ctx ?? {}
+    );
+    providerSlots.forEach((slot, i) => {
+      rendered.get(slot.unitKey)![slot.index] = {
+        type: provider.mime,
+        value: buffers[i]!,
+        alt: slot.request.alt,
+      };
+    });
+  };
+
+  const failed: Slot[] = [];
   await Promise.all(
     [...byProvider.entries()].map(async ([providerId, providerSlots]) => {
       const provider = findModalityProvider(providers, providerId);
+      const fallback =
+        providerId === FALLBACK_PROVIDER_ID
+          ? "its parts were dropped"
+          : `${providerSlots.length} part(s) re-rendered by "${FALLBACK_PROVIDER_ID}" from alt`;
       if (!provider) {
-        log.error(
-          `[modality] No provider registered for id "${providerId}" — dropping ${providerSlots.length} planned part(s).`
+        log.warn(
+          `[modality] provider "${providerId}" is not registered; ${fallback}`
         );
-        return;
+      } else {
+        try {
+          await renderVia(provider, providerSlots);
+          return;
+        } catch (error) {
+          log.warn(
+            `[modality] provider "${providerId}" failed (${
+              error instanceof Error ? error.message : String(error)
+            }); ${fallback}`
+          );
+        }
       }
-      try {
-        const buffers = await provider.render(
-          providerSlots.map((slot) => ({
-            // Absent only for an empty-input provider (composition.ts).
-            input: slot.request.input ?? {},
-            alt: slot.request.alt,
-          })),
-          ctx ?? {}
-        );
-        providerSlots.forEach((slot, i) => {
-          rendered.get(slot.unitKey)![slot.index] = {
-            type: provider.mime,
-            value: buffers[i]!,
-            alt: slot.request.alt,
-          };
-        });
-      } catch (error) {
-        log.error(
-          `[modality] provider "${providerId}" failed and its ${providerSlots.length} planned part(s) were dropped: ${
-            error instanceof Error ? error.message : String(error)
-          }`
-        );
-      }
+      if (providerId !== FALLBACK_PROVIDER_ID) failed.push(...providerSlots);
     })
   );
+
+  if (failed.length > 0) {
+    const text = findModalityProvider(providers, FALLBACK_PROVIDER_ID);
+    try {
+      if (!text) throw new Error("no provider registered");
+      // Text takes no input; only alt carries over.
+      await renderVia(
+        text,
+        failed.map((slot) => ({
+          ...slot,
+          request: { ...slot.request, input: {} },
+        }))
+      );
+    } catch (error) {
+      log.error(
+        `[modality] fallback provider "${FALLBACK_PROVIDER_ID}" failed (${
+          error instanceof Error ? error.message : String(error)
+        }); ${failed.length} planned part(s) were dropped`
+      );
+    }
+  }
 
   const result: Record<string, ContentPart[]> = {};
   for (const [unitKey, parts] of rendered) {
@@ -96,4 +127,82 @@ export async function renderPlan(
     result[unitKey] = defined;
   }
   return result;
+}
+
+function groupByProvider(plan: ModalityPlan): Map<string, Slot[]> {
+  const byProvider = new Map<string, Slot[]>();
+  for (const [unitKey, requests] of Object.entries(plan)) {
+    requests.forEach((request, index) => {
+      const forProvider = byProvider.get(request.provider);
+      const slot = { unitKey, index, request };
+      if (forProvider) forProvider.push(slot);
+      else byProvider.set(request.provider, [slot]);
+    });
+  }
+  return byProvider;
+}
+
+/**
+ * Dry-runs every provider that has `validate` over its slice of the plan.
+ * Null: nothing failed (or nothing could tell). Else one message for the
+ * planner's retry. A throwing or ill-sized `validate` is logged and trusted.
+ */
+export async function checkPlan(
+  providers: ModalityProvider<unknown>[],
+  plan: ModalityPlan,
+  ctx: RenderContext | undefined,
+  log: Logger
+): Promise<string | null> {
+  const lines = await Promise.all(
+    [...groupByProvider(plan).entries()].map(async ([providerId, slots]) => {
+      const provider = findModalityProvider(providers, providerId);
+      const own: string[] = [];
+      if (!provider?.validate) return own;
+      try {
+        const reasons = await provider.validate(
+          slots.map((slot) => ({
+            input: slot.request.input ?? {},
+            alt: slot.request.alt,
+          })),
+          ctx ?? {}
+        );
+        if (reasons.length !== slots.length)
+          throw new Error(
+            `returned ${reasons.length} results for ${slots.length} parts`
+          );
+        slots.forEach((slot, i) => {
+          if (reasons[i] !== null)
+            own.push(
+              `- unit "${slot.unitKey}", part ${slot.index + 1} (${providerId}): ${reasons[i]}`
+            );
+        });
+      } catch (error) {
+        log.warn(
+          `[modality] provider "${providerId}" could not validate its plan (${
+            error instanceof Error ? error.message : String(error)
+          }); trusting it`
+        );
+        own.length = 0;
+      }
+      return own;
+    })
+  );
+  const failures = lines.flat();
+  return failures.length === 0
+    ? null
+    : `Some planned parts cannot be rendered by their provider. Change their input, or use another provider, keeping each alt:\n${failures.join("\n")}`;
+}
+
+/** In a planner's retry: throw the check's message so the next attempt sees it; on the last attempt, warn and keep the plan (renderPlan falls back). */
+export async function assertPlanRenderable(
+  providers: ModalityProvider<unknown>[],
+  plan: ModalityPlan,
+  ctx: RenderContext | undefined,
+  log: Logger,
+  lastAttempt: boolean
+): Promise<void> {
+  const problem = await checkPlan(providers, plan, ctx, log);
+  if (!problem) return;
+  if (!lastAttempt) throw new Error(problem);
+  log.warn(`[modality] keeping a plan that fails validation: ${problem}`);
 }

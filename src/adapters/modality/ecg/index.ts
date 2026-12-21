@@ -1,4 +1,5 @@
 import z from "zod";
+import { status as grpcStatus } from "@grpc/grpc-js";
 import {
   defineModalityProvider,
   type ModalityProvider,
@@ -9,6 +10,7 @@ import {
   createGrpcEcgClient,
   type EcgClient,
   type EcgOptions,
+  type EcgRequest,
 } from "./grpc.js";
 
 const EnvSchema = z.object({
@@ -55,11 +57,45 @@ export function ecgProvider(
         .nullable()
         .describe("The patient's age in years; null if unknown"),
     }),
+    // A server without CheckEcg throws UNIMPLEMENTED: "cannot tell", plan trusted.
+    validate: (batch, context) =>
+      Promise.all(
+        batch.map(({ input }) =>
+          client.checkEcg(input as EcgRequest, context.signal)
+        )
+      ),
     render: (batch, context) =>
       Promise.all(
-        batch.map(({ input }) => client.getEcg(input, context.signal))
+        batch.map(({ input }) =>
+          getEcgDropping(client, input as EcgRequest, context.signal)
+        )
       ),
   });
+}
+
+/**
+ * The net under `validate` (which plans around this up front, when the server
+ * has CheckEcg). PTB-XL may hold no record with every statement (e.g. AFIB + STACH, a
+ * contradiction the planner still picks for a fast AF): AetioECG answers
+ * INVALID_ARGUMENT, so drop statements from the end until one matches — the
+ * first is the planner's lead finding. Any other error is rethrown.
+ */
+async function getEcgDropping(
+  client: EcgClient,
+  input: EcgRequest,
+  signal?: AbortSignal
+): Promise<Uint8Array<ArrayBuffer>> {
+  for (let n = input.statements.length; ; n--) {
+    try {
+      return await client.getEcg(
+        { ...input, statements: input.statements.slice(0, n) },
+        signal
+      );
+    } catch (error) {
+      const code = (error as { code?: number }).code;
+      if (n === 1 || code !== grpcStatus.INVALID_ARGUMENT) throw error;
+    }
+  }
 }
 
 /** 12-lead ECG images for procedure results, served by AetioECG over gRPC. */

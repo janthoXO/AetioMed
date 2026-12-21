@@ -32,12 +32,16 @@ import type {
   ModalityProvider,
   PlannedPart,
 } from "@/core/graph/shared/modality/ports.js";
+import { assertPlanRenderable } from "@/core/graph/shared/modality/pipeline.js";
 import {
   presentationSection,
   diagnosisLabel,
   errorFeedback,
   type Presentation,
 } from "./prompt.js";
+
+/** Planner retries; the last attempt keeps a plan its provider's `validate` rejects. */
+const PLAN_RETRIES = 2;
 
 // ─── 2. planProcedureResults ──────────────────────────────────────────────────
 
@@ -206,9 +210,19 @@ ${proceduresStrategy}`
           JSON.stringify(res, null, 2)
         );
 
+        await assertPlanRenderable(
+          providers,
+          Object.fromEntries(
+            Object.entries(res.plans).map(([label, p]) => [label, p.requests])
+          ),
+          context,
+          runtime.log,
+          attempt === PLAN_RETRIES
+        );
+
         return res.plans;
       },
-      2,
+      PLAN_RETRIES,
       0,
       (error, attempt) => {
         const msg = `[PlanProcedureResults] Attempt ${attempt} failed: ${error.message}`;

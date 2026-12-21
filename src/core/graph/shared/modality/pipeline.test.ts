@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { renderPlan } from "./pipeline.js";
+import { describe, expect, it, vi } from "vitest";
+import { assertPlanRenderable, checkPlan, renderPlan } from "./pipeline.js";
 import {
   defineModalityProvider,
   type ModalityPlan,
@@ -193,5 +193,146 @@ describe("renderPlan — failure policy", () => {
     await expect(
       renderPlan([throwing], plan, undefined, noopLogger())
     ).rejects.toThrow(/zero parts/i);
+  });
+});
+
+const broken = (id = "img"): ModalityProvider<unknown> => ({
+  id,
+  mime: "image/png",
+  description: "always throws",
+  inputSchema: z.unknown(),
+  render: async () => {
+    throw new Error("boom");
+  },
+});
+
+describe("renderPlan — text fallback", () => {
+  it("re-renders a failed provider's parts via text, at their planned index, in one batch", async () => {
+    const { provider, calls } = makeCountingTextProvider();
+    const plan: ModalityPlan = {
+      a: [
+        { provider: "text", alt: "first" },
+        { provider: "img", input: {}, alt: "img a" },
+      ],
+      b: [{ provider: "img", input: {}, alt: "img b" }],
+    };
+    const warn = vi.fn();
+    const log = { info() {}, warn, error() {} };
+
+    const result = await renderPlan([provider, broken()], plan, undefined, log);
+
+    expect(result.a!.map((p) => [p.type, p.alt])).toEqual([
+      ["text/plain", "first"],
+      ["text/plain", "img a"],
+    ]);
+    expect(result.b![0]!.alt).toBe("img b");
+    expect(calls).toHaveLength(2); // text's own batch, one fallback batch
+    expect(calls[1]).toEqual([
+      { input: {}, alt: "img a" },
+      { input: {}, alt: "img b" },
+    ]);
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('provider "img" failed (boom); 2 part(s)')
+    );
+  });
+
+  it("falls back for an unregistered provider id too", async () => {
+    const { provider } = makeCountingTextProvider();
+    const result = await renderPlan(
+      [provider],
+      { u: [{ provider: "nope", input: {}, alt: "x" }] },
+      undefined,
+      noopLogger()
+    );
+    expect(result.u![0]!.type).toBe("text/plain");
+  });
+
+  it("still throws zero parts when text itself fails, and does not retry it through text", async () => {
+    let calls = 0;
+    const text = broken("text");
+    const counting = {
+      ...text,
+      render: async () => {
+        calls++;
+        throw new Error("boom");
+      },
+    };
+    await expect(
+      renderPlan(
+        [counting],
+        { u: [{ provider: "text", alt: "x" }] },
+        undefined,
+        noopLogger()
+      )
+    ).rejects.toThrow(/zero parts/i);
+    expect(calls).toBe(1);
+  });
+});
+
+function validating(
+  reasons: (string | null)[] | Error
+): ModalityProvider<unknown> {
+  return defineModalityProvider({
+    id: "img",
+    mime: "image/png",
+    description: "validating",
+    inputSchema: z.unknown(),
+    render: async () => [],
+    validate: async () => {
+      if (reasons instanceof Error) throw reasons;
+      return reasons;
+    },
+  });
+}
+
+describe("checkPlan / assertPlanRenderable", () => {
+  const plan: ModalityPlan = {
+    u: [
+      { provider: "text", alt: "t" },
+      { provider: "img", input: {}, alt: "i" },
+    ],
+  };
+
+  it("lists unit, part, provider and reason; ignores providers without validate", async () => {
+    const { provider } = makeCountingTextProvider();
+    const msg = await checkPlan(
+      [provider, validating(["no such record"])],
+      plan,
+      undefined,
+      noopLogger()
+    );
+    expect(msg).toContain('- unit "u", part 2 (img): no such record');
+    expect(msg).not.toContain("(text)");
+    expect(
+      await checkPlan([validating([null])], plan, undefined, noopLogger())
+    ).toBeNull();
+  });
+
+  it("trusts the plan and warns when validate throws", async () => {
+    const warn = vi.fn();
+    const msg = await checkPlan(
+      [validating(new Error("down"))],
+      plan,
+      undefined,
+      { info() {}, warn, error() {} }
+    );
+    expect(msg).toBeNull();
+    expect(warn).toHaveBeenCalledOnce();
+  });
+
+  it("throws unless it is the last attempt, then warns and resolves", async () => {
+    const providers = [validating(["bad"])];
+    await expect(
+      assertPlanRenderable(providers, plan, undefined, noopLogger(), false)
+    ).rejects.toThrow(/part 2 \(img\): bad/);
+    const warn = vi.fn();
+    await assertPlanRenderable(
+      providers,
+      plan,
+      undefined,
+      { info() {}, warn, error() {} },
+      true
+    );
+    expect(warn).toHaveBeenCalledOnce();
   });
 });

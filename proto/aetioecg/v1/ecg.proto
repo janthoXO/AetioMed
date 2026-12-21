@@ -6,12 +6,15 @@ syntax = "proto3";
 
 package aetioecg.v1;
 
-// Served as-is by `aetioecg grpc`; the CLI and the MCP server expose the same two endpoints.
+// Served as-is by `aetioecg grpc`; the CLI and the MCP server expose the same three endpoints.
 service EcgService {
   // Every statement code the active ECG source can produce. Ask this first.
   rpc ListOptions(ListOptionsRequest) returns (EcgOptions);
   // One 12-lead ECG showing the requested statements.
   rpc GetEcg(EcgRequest) returns (Ecg);
+  // Whether GetEcg would serve this request, without retrieving or rendering anything: an index lookup.
+  // An unservable request is an answer (available = false), never INVALID_ARGUMENT.
+  rpc CheckEcg(EcgRequest) returns (EcgCheck);
 }
 
 message ListOptionsRequest {}
@@ -77,4 +80,12 @@ message Ecg {
   optional uint32 age = 5;
   uint32 seed = 6;
   Attribution attribution = 7;
+}
+
+// CheckEcg's answer.
+message EcgCheck {
+  // True when GetEcg with the same request returns an ECG.
+  bool available = 1;
+  // Why not, when unavailable, e.g. "no PTB-XL record shows all of ['AFIB', 'STACH']; try fewer statements". Empty otherwise.
+  string reason = 2;
 }

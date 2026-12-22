@@ -6,12 +6,15 @@ syntax = "proto3";
 
 package aetioecg.v1;
 
-// Served as-is by `aetioecg grpc`; the CLI and the MCP server expose the same two endpoints.
+// Served as-is by `aetioecg grpc`; the CLI and the MCP server expose the same three endpoints.
 service EcgService {
   // Every statement code the active ECG source can produce. Ask this first.
   rpc ListOptions(ListOptionsRequest) returns (EcgOptions);
   // One 12-lead ECG showing the requested statements.
   rpc GetEcg(EcgRequest) returns (Ecg);
+  // Whether GetEcg would serve this request, without retrieving or rendering anything: an index lookup.
+  // An unservable request is an answer (available = false), never INVALID_ARGUMENT.
+  rpc CheckEcg(EcgRequest) returns (EcgCheck);
 }
 
 message ListOptionsRequest {}
@@ -20,6 +23,14 @@ enum Sex {
   SEX_UNSPECIFIED = 0;
   SEX_MALE = 1;
   SEX_FEMALE = 2;
+}
+
+// Encoding of Ecg.image. Every ECG is drawn as SVG; PNG is that SVG rasterized (10 px/mm, 2600x1300 px),
+// for clients that cannot accept SVG.
+enum ImageFormat {
+  IMAGE_FORMAT_UNSPECIFIED = 0; // SVG
+  IMAGE_FORMAT_SVG = 1;
+  IMAGE_FORMAT_PNG = 2;
 }
 
 // SCP-ECG statement kinds, as classified by PTB-XL. A statement can have several.
@@ -55,6 +66,11 @@ message EcgRequest {
   optional uint32 age = 3;
   // Same request and seed give the same ECG. Unset: a random seed, returned in Ecg.seed.
   optional uint32 seed = 4;
+  // Encoding of Ecg.image; unspecified means SVG. Does not change which ECG is chosen.
+  ImageFormat format = 5;
+  // Preferred ventricular rate in beats per minute; the closest record (in 10 bpm steps) among those with
+  // the fewest extra findings wins. A preference, not a filter.
+  optional uint32 heart_rate = 6;
 }
 
 // Where the ECG comes from, for attribution (PTB-XL is CC BY 4.0).
@@ -66,7 +82,7 @@ message Attribution {
 }
 
 message Ecg {
-  // MIME type of image, "image/svg+xml".
+  // MIME type of image: "image/svg+xml", or "image/png" when EcgRequest.format is PNG.
   string mime_type = 1;
   // 12-lead ECG on grid paper: leads in a 3x4 layout plus a lead II rhythm strip, 25 mm/s, 10 mm/mV.
   bytes image = 2;
@@ -77,4 +93,15 @@ message Ecg {
   optional uint32 age = 5;
   uint32 seed = 6;
   Attribution attribution = 7;
+  // Ventricular rate of the ECG in beats per minute, as measured by the source (PTB-XL: GE 12SL via PTB-XL+).
+  // Unset when the source does not know it.
+  optional uint32 heart_rate = 8;
+}
+
+// CheckEcg's answer.
+message EcgCheck {
+  // True when GetEcg with the same request returns an ECG.
+  bool available = 1;
+  // Why not, when unavailable, e.g. "no PTB-XL record shows all of ['AFIB', 'STACH']; try fewer statements". Empty otherwise.
+  string reason = 2;
 }

@@ -1,0 +1,2 @@
+# code,provider: merged into procedures.fhir.json by `pnpm catalog:providers` after each ILuVI export
+diagnostics.cardiology.resting_ecg,ecg

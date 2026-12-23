@@ -109,7 +109,12 @@ function main(): void {
     console.error(errors.join("\n"));
     process.exit(1);
   }
-  writeFileSync(out ?? catalogue, JSON.stringify(bundle, null, 2) + "\n");
+  // Go's encoding/json (the ILuVI exporter) escapes <, > and &; match it so a merge diffs only the merged properties.
+  const json = JSON.stringify(bundle, null, 2).replace(
+    /[<>&]/g,
+    (c) => `\\u00${c.charCodeAt(0).toString(16)}`
+  );
+  writeFileSync(out ?? catalogue, json + "\n");
   const counts: Record<string, number> = {};
   for (const pair of new Set(pairs.map((p) => p.join(",")))) {
     const provider = pair.split(",")[1]!;

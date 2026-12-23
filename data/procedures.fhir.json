@@ -43,6 +43,11 @@
           {
             "code": "modified",
             "type": "dateTime"
+          },
+          {
+            "code": "modalityProvider",
+            "type": "code",
+            "description": "Modality provider id allowed to render this procedure's result (AetioMed)"
           }
         ],
         "concept": [
@@ -1193,6 +1198,10 @@
                       {
                         "code": "modified",
                         "valueDateTime": "2026-10-30T00:00:00Z"
+                      },
+                      {
+                        "code": "modalityProvider",
+                        "valueCode": "ecg"
                       }
                     ]
                   }

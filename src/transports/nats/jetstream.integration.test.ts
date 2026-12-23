@@ -98,6 +98,7 @@ describe.skipIf(!NATS_TEST_URL)("JetStream streams and worker", () => {
     for (const name of [
       REQUESTS_STREAM.name,
       RESULTS_STREAM.name,
+      PLANS_STREAM.name,
       LEGACY_STREAM,
     ]) {
       await jsm.streams.delete(name).catch(() => undefined);
@@ -427,6 +428,7 @@ describe.skipIf(!NATS_TEST_URL)("NATS parity", () => {
     for (const name of [
       REQUESTS_STREAM.name,
       RESULTS_STREAM.name,
+      PLANS_STREAM.name,
       LEGACY_STREAM,
     ]) {
       await jsm.streams.delete(name).catch(() => undefined);
@@ -544,15 +546,18 @@ describe.skipIf(!NATS_TEST_URL)("NATS parity", () => {
         );
         await new Promise((resolve) => setTimeout(resolve, 100));
 
-        const res = await fetch(`http://127.0.0.1:${port}/api/cases`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            diagnosis: "Influenza",
-            generationFlags: ["patient"],
-            jobId: "job-rest-1",
-          }),
-        });
+        const res = await fetch(
+          `http://127.0.0.1:${port}/api/cases/generation`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              diagnosis: "Influenza",
+              generationFlags: ["patient"],
+              jobId: "job-rest-1",
+            }),
+          }
+        );
         expect(res.status, await res.clone().text()).toBe(200);
 
         const events = await collecting;
@@ -785,6 +790,7 @@ describe.skipIf(!NATS_TEST_URL)("partial NATS backbone", () => {
     for (const name of [
       REQUESTS_STREAM.name,
       RESULTS_STREAM.name,
+      PLANS_STREAM.name,
       LEGACY_STREAM,
     ]) {
       await jsm.streams.delete(name).catch(() => undefined);
@@ -815,6 +821,7 @@ describe.skipIf(!NATS_TEST_URL)("partial NATS backbone", () => {
         // (a) job started on replica B, watched from A's REST label stream.
         const jobIdA = "job-145-a";
         const startedA = replicaB.service.start({
+          action: "generate",
           diagnosis: "Influenza",
           generationFlags: ["patient"],
           jobId: jobIdA,
@@ -850,7 +857,7 @@ describe.skipIf(!NATS_TEST_URL)("partial NATS backbone", () => {
         // Watch, not collect: observer stream never carries the case.
         expect(text).not.toContain("patient");
 
-        // (b) job submitted via A's POST /api/cases, watched over NATS from
+        // (b) job submitted via A's POST /api/cases/generation, watched over NATS from
         // B's own connection.
         const jobIdB = "job-145-b";
         const collecting = (async () => {
@@ -863,15 +870,18 @@ describe.skipIf(!NATS_TEST_URL)("partial NATS backbone", () => {
           return labels;
         })();
 
-        const postPromise = fetch(`http://127.0.0.1:${port}/api/cases`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            diagnosis: "Influenza",
-            generationFlags: ["patient"],
-            jobId: jobIdB,
-          }),
-        });
+        const postPromise = fetch(
+          `http://127.0.0.1:${port}/api/cases/generation`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              diagnosis: "Influenza",
+              generationFlags: ["patient"],
+              jobId: jobIdB,
+            }),
+          }
+        );
 
         const labels = await collecting;
         expect(labels.length).toBeGreaterThan(0);
@@ -900,6 +910,7 @@ describe.skipIf(!NATS_TEST_URL)("partial NATS backbone", () => {
       try {
         const jobId = "job-145-cancel";
         const started = replicaB.service.start({
+          action: "generate",
           diagnosis: "Influenza",
           generationFlags: ["patient"],
           jobId,
@@ -1043,6 +1054,7 @@ describe.skipIf(!NATS_TEST_URL)("partial NATS backbone", () => {
 
         const jobId = "job-145-parity";
         const started = replicaB.service.start({
+          action: "generate",
           diagnosis: "Influenza",
           generationFlags: ["patient"],
           jobId,
@@ -1184,15 +1196,19 @@ describe.skipIf(!NATS_TEST_URL)("plan mode over NATS", () => {
         expect(plan).toMatchObject({ jobId: "job-plan-1", mode: "plan" });
         expect((plan as { plan: unknown[] }).plan).toHaveLength(11);
 
-        // Second request carrying the plan reuses the jobId and produces the case.
+        // Continuation: the plan's context (+ the plan), same jobId, produces the case.
+        const { context, plan: segments } = plan as {
+          context: string;
+          plan: unknown;
+        };
         await js.publish(
-          "cases.request.generate",
+          "cases.request.acceptPlan",
           JSON.stringify({
             jobId: "job-plan-1",
             diagnosis: "Influenza",
-            mode: "plan",
             language: "en",
-            plan: (plan as { plan: unknown }).plan,
+            context,
+            plan: segments,
           })
         );
 

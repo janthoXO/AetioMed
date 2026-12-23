@@ -15,7 +15,6 @@ import type { GraphRuntime } from "@/core/graph/runtime.js";
 import type { MedicalBasisProvider } from "@/core/graph/02-plan/01-basis/ports.js";
 import { resolveAllFragments } from "@/core/graph/02-plan/01-basis/registry.js";
 import type { createTraceNode } from "@/core/graph/utils/nodeWrapper.js";
-import { renderUserInstructions } from "@/core/graph/shared/prompt/prompt.js";
 
 // ─── node: resolve the medical basis ──────────────────────────────────────
 //
@@ -37,7 +36,7 @@ function makeResolveMedicalBasis(
       {
         diagnosis: state.diagnosis,
         difficulty: state.difficulty,
-        userInstructions: renderUserInstructions(state.userInstructions),
+        userInstructions: state.userInstructions,
       },
       runtime.log,
       lgRuntime?.context

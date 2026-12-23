@@ -15,7 +15,9 @@ import type { GraphRuntime } from "@/core/graph/runtime.js";
 export async function generatePatient(
   runtime: GraphRuntime,
   patientSection: string,
-  context?: RequestContext
+  context?: RequestContext,
+  /** Regenerate (#272): the current patient and the author's request, or "an alternative". */
+  revision?: string
 ): Promise<Patient> {
   // Internal (English): no free text left in `Patient`, only numbers, an enum and a name.
   const systemPrompt = buildPrompt(
@@ -39,7 +41,14 @@ ${renderSchemaForPrompt(PatientSchema)}`
     )
   );
 
-  const userPrompt = buildPrompt(section("Patient", patientSection));
+  const userPrompt = buildPrompt(
+    section("Patient", patientSection),
+    revision &&
+      section(
+        "Revision request",
+        `${revision}\n\nWhere the request and the section disagree, the request wins; keep every other value of the current patient.`
+      )
+  );
 
   console.debug(
     `[GeneratePatientFromOutline] SystemPrompt:\n${systemPrompt}\nUserPrompt:\n${userPrompt}`

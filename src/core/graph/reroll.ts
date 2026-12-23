@@ -1,6 +1,6 @@
 import type { ContentPart } from "@/core/graph/shared/domain/ContentPart.js";
 import type { Diagnosis } from "@/core/graph/shared/domain/Diagnosis.js";
-import { refOfKey } from "@/core/graph/shared/domain/ProcedureTree.js";
+import type { ProcedureRef } from "@/core/graph/shared/domain/ProcedureTree.js";
 import type { OutlineSections } from "@/core/graph/shared/outline/segments.js";
 import { renderPlan } from "@/core/graph/shared/modality/pipeline.js";
 import type {
@@ -12,19 +12,30 @@ import {
   boundLanguage,
   requestLanguage,
 } from "@/core/graph/shared/prompt/prompt.js";
+import {
+  CHIEF_COMPLAINT_UNIT_KEY,
+  planChiefComplaint,
+} from "@/core/graph/04-case/01-presentation/chief-complaint/gateway.js";
+import { generatePatient } from "@/core/graph/04-case/01-presentation/patient.gateway.js";
 import { getRequestContext } from "@/core/graph/utils/context.js";
 import { planAnamnesis } from "@/core/graph/04-case/01-presentation/anamnesis/gateway.js";
 import { planProcedureResults } from "@/core/graph/04-case/02-procedures/results.gateway.js";
 import { translateRestValues } from "@/core/graph/05-translate-out/gateway.js";
 import type { GraphRuntime } from "./runtime.js";
 
-/** One part to render again: recorded provider + input, current `alt`. */
-export type PartSource = { provider: string; input: unknown; alt: string };
+/** Planned render requests of one unit. */
+export type UnitPlan = ModalityPlan[string];
+
+/** A unit's English plan key: chief complaint, a category, a procedure ref. */
+export type UnitKey =
+  | { field: "chiefComplaint" }
+  | { field: "anamnesis"; category: string }
+  | { field: "procedureResult"; ref: ProcedureRef };
 
 /**
- * Below-field rerolls (#272), outside the compiled graphs: a unit re-plans
- * one plan unit (`plan_content` narrowed to it, then `render_parts`), a part
- * only renders again. Same gateways and `renderPlan` the graphs use.
+ * Regenerate below a field (#272), outside the compiled graphs: one unit's
+ * planner (`plan_content` narrowed to it), then rendering of the parts the
+ * caller picks. Same gateways and `renderPlan` the graphs use.
  */
 export function makeRerolls(
   runtime: GraphRuntime,
@@ -35,16 +46,6 @@ export function makeRerolls(
   const generation: GraphRuntime = sandwich
     ? { ...runtime, languageOverride: "en" }
     : runtime;
-
-  async function render(field: ModalityField, parts: ModalityPlan[string]) {
-    const rendered = await renderPlan(
-      registries[field],
-      { unit: parts },
-      getRequestContext(),
-      runtime.log
-    );
-    return rendered.unit!;
-  }
 
   /** Planner `alt` is working language; the client reads the request language. */
   async function altsOut(parts: ContentPart[]): Promise<ContentPart[]> {
@@ -62,55 +63,89 @@ export function makeRerolls(
   }
 
   return {
-    /** Part reroll: same provider, input and `alt`; only `value` new. */
-    renderParts(
-      field: ModalityField,
-      parts: PartSource[]
-    ): Promise<ContentPart[]> {
-      return render(field, parts);
+    /** MIME `provider` renders in `field`; `undefined` if not registered. */
+    mimeOf(field: ModalityField, provider: string): string | undefined {
+      return registries[field].find((p) => p.id === provider)?.mime;
     },
 
     /**
-     * Unit reroll: re-plan one anamnesis category or procedure result
-     * (English unit key, `source.unit`) from the outline, render it.
+     * Plan one unit from `sections` (the plan's, overridden by the current
+     * case). `revision`: the `revisionSection` prompt (current parts,
+     * request, focus); nothing is rendered here.
      */
-    async replanUnit(
-      field: "anamnesis" | "procedureResult",
-      unit: string,
-      opts: { diagnosis: Diagnosis; outlineSections: OutlineSections }
-    ): Promise<ContentPart[]> {
-      const { outlineSections: sections } = opts;
+    async planUnit(
+      unit: UnitKey,
+      opts: {
+        diagnosis: Diagnosis;
+        outlineSections: OutlineSections;
+        revision?: string | undefined;
+      }
+    ): Promise<UnitPlan> {
+      const { outlineSections: sections, revision } = opts;
       const context = getRequestContext();
       const language = boundLanguage(generation);
-      const planned =
-        field === "anamnesis"
-          ? (
-              await planAnamnesis(
-                generation,
-                language,
-                { patient: sections.patient, anamnesis: sections.anamnesis },
-                registries.anamnesis,
-                context,
-                [unit]
-              )
-            )[unit]!
-          : (
-              await planProcedureResults(
-                generation,
-                language,
-                {
-                  patient: sections.patient,
-                  chiefComplaint: sections.chiefComplaint,
-                  anamnesis: sections.anamnesis,
-                },
-                opts.diagnosis,
-                [refOfKey(unit)],
-                registries.procedureResult,
-                sections.procedures,
-                context
-              )
-            )[0]!.parts;
-      return altsOut(await render(field, planned));
+      if (unit.field === "chiefComplaint")
+        return (
+          await planChiefComplaint(
+            generation,
+            language,
+            {
+              patient: sections.patient,
+              chiefComplaint: sections.chiefComplaint,
+            },
+            registries.chiefComplaint,
+            context,
+            revision
+          )
+        )[CHIEF_COMPLAINT_UNIT_KEY]!;
+      if (unit.field === "anamnesis")
+        return (
+          await planAnamnesis(
+            generation,
+            language,
+            { patient: sections.patient, anamnesis: sections.anamnesis },
+            registries.anamnesis,
+            context,
+            [unit.category],
+            revision
+          )
+        )[unit.category]!;
+      return (
+        await planProcedureResults(
+          generation,
+          language,
+          {
+            patient: sections.patient,
+            chiefComplaint: sections.chiefComplaint,
+            anamnesis: sections.anamnesis,
+          },
+          opts.diagnosis,
+          [unit.ref],
+          registries.procedureResult,
+          sections.procedures,
+          context,
+          revision
+        )
+      )[0]!.parts;
+    },
+
+    /** Render planned requests, `alt` translated out to the request language. */
+    async render(
+      field: ModalityField,
+      requests: UnitPlan
+    ): Promise<ContentPart[]> {
+      const rendered = await renderPlan(
+        registries[field],
+        { unit: requests },
+        getRequestContext(),
+        runtime.log
+      );
+      return altsOut(rendered.unit!);
+    },
+
+    /** Patient again from its plan section; `revision`: current patient + request. */
+    patient(section: string, revision?: string) {
+      return generatePatient(runtime, section, getRequestContext(), revision);
     },
   };
 }

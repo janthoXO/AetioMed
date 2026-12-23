@@ -32,6 +32,10 @@ import { buildPlanningPhaseGraph } from "@/core/graph/02-plan/graph.js";
 import { buildPlanGraph } from "@/core/graph/02-plan/02-outline/graph.js";
 import { CatalogPick } from "@/core/graph/04-case/02-procedures/solver/catalogPick.js";
 import { taggedOutlineFixture } from "@/core/graph/shared/outline/fixtures.js";
+import {
+  parseTaggedOutline,
+  sectionHeadings,
+} from "@/core/graph/shared/outline/segments.js";
 
 const TRANSLATION_NODES = [
   "translate_user_instructions",
@@ -183,12 +187,13 @@ describe("plan graph — outline and judge loop", () => {
   };
   /** Judge-driven revision: section replacement, General's body rewritten (#272). */
   const revision = (body: string) =>
-    JSON.stringify({
-      level: "outline",
-      why: "feedback",
-      affected: [{ heading: "## General", why: "feedback" }],
-      sections: [{ heading: "## General", text: body }],
-    });
+    JSON.stringify(
+      Object.fromEntries(
+        sectionHeadings(parseTaggedOutline(taggedOutlineFixture())).map(
+          ({ heading }) => [heading, heading === "## General" ? body : null]
+        )
+      )
+    );
 
   it("ends with the accepted outline as segments", async () => {
     const runtime = scriptedRuntime(
@@ -413,7 +418,7 @@ describe("language routing reads ALS, never graph state", () => {
     /** Passed as an (unschemad) extra key on the invoke input — must be a no-op. */
     stateLanguage?: string;
     /** Translate-in edge input. Defaults to one instruction so German requests exercise translate-in. */
-    userInstructions?: Record<string, string>;
+    userInstructions?: string;
   }): Promise<string[]> {
     const bus = new EventBus();
     const started: string[] = [];
@@ -427,9 +432,7 @@ describe("language routing reads ALS, never graph state", () => {
         try {
           await graph.invoke({
             diagnosis: { name: "Influenza" },
-            userInstructions: opts.userInstructions ?? {
-              general: "Mach es einfach.",
-            },
+            userInstructions: opts.userInstructions ?? "Mach es einfach.",
             generationFlags: ["patient"],
             difficulty: "medium",
             // Excess key: `PlanStateSchema` has no `language` field; input filtering must drop it silently,

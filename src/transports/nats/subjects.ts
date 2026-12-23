@@ -2,9 +2,23 @@
 // retention applies to everything its subject filter captures.
 import { RetentionPolicy, StorageType } from "@nats-io/jetstream";
 import type { JobEventType } from "@/core/jobEvents/index.js";
+import { ACTIONS, type Action } from "@/api/index.js";
 
-/** JetStream, workqueue: a submitted job, taken by exactly one worker. */
-export const REQUEST_SUBJECT = "cases.request.generate";
+/**
+ * JetStream, workqueue: a submitted job, taken by exactly one worker. One
+ * subject per action (`cases.request.generate`, `…acceptPlan`,
+ * `…refinePlan`, `…refineField`): the operation is in the subject, the body
+ * is that action's DTO, no mapping table (last token = action name).
+ */
+export const requestSubject = (action: Action) => `cases.request.${action}`;
+/** Every action's request subject: the stream's and the worker's filter. */
+export const REQUEST_SUBJECTS = "cases.request.*";
+
+/** The action a request subject names, or undefined. */
+export function actionOfSubject(subject: string): Action | undefined {
+  const token = subject.split(".").at(-1);
+  return ACTIONS.find((a) => a === token);
+}
 
 /**
  * JetStream, limits: job result on own subject, replayable for
@@ -51,7 +65,7 @@ const nanos = (ms: number) => ms * 1_000_000;
 
 export const REQUESTS_STREAM = {
   name: "CASE_REQUESTS",
-  subjects: ["cases.request.*"],
+  subjects: [REQUEST_SUBJECTS],
   retention: RetentionPolicy.Workqueue,
   storage: StorageType.File,
   duplicate_window: nanos(2 * 60 * 1000),

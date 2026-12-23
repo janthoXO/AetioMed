@@ -17,40 +17,37 @@ on:
 
 jobs:
   package:
-    runs-on: ubuntu-latest
+    # Native runner per platform: a dependency without an arm64 build breaks only there.
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    env:
+      IMAGE: aetiomed:${{ inputs.version || 'latest' }}-${{ matrix.arch }}
+      TAR: aetiomed-${{ inputs.version || 'latest' }}-${{ matrix.arch }}.tar
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          cache: true
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v6
-        with:
-          node-version: 26
-          cache: "pnpm"
-          cache-dependency-path: pnpm-lock.yaml
-
-      - name: Install dependencies
-        run: pnpm install
-
       - name: Change version
         if: ${{ inputs.version }}
-        run: pnpm version ${{ inputs.version }} --no-git-tag-version
+        # Only rewrites package.json; the Dockerfile installs dependencies itself.
+        run: npm pkg set version=${{ inputs.version }}
 
       - name: Build Docker Image
-        run: docker build -t aetiomed:${{ inputs.version || 'latest' }} .
+        run: docker build -t "$IMAGE" .
 
       - name: Save Docker Image
-        run: docker save aetiomed:${{ inputs.version || 'latest' }} -o aetiomed-${{ inputs.version || 'latest' }}.tar
+        run: docker save "$IMAGE" -o "$TAR"
 
       - name: Upload Docker Image
         uses: actions/upload-artifact@v6
         with:
-          name: docker-image-${{ inputs.version || 'latest' }}
-          path: aetiomed-${{ inputs.version || 'latest' }}.tar
+          name: docker-image-${{ inputs.version || 'latest' }}-${{ matrix.arch }}
+          path: ${{ env.TAR }}
           if-no-files-found: error

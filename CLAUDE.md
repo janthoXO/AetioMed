@@ -762,7 +762,7 @@ failure is fatal, and the probe's result is handed to the module's `create`; an 
 Two modules today. `referralLetter/`: an `application/pdf` letter for chief complaint, drafted
 from `alt` by `draft.ts` (request language) and rendered by AetioReferral's gRPC `RenderLetter` (`grpc.ts`, over the `proto/aetioreferral/v1/referral.proto` copy),
 enabled by `CHIEF_COMPLAINT_REFERRAL_LETTER` and requiring `REFERRAL_GRPC_ADDRESS`. Both clients share `adapters/modality/grpc.ts` (`createGrpcService`, `contractPath`). `ecg/`: an
-`image/svg+xml` real 12-lead ECG for procedure results, rendered by AetioECG over gRPC (`grpc.ts`,
+`image/png` real 12-lead ECG for procedure results (AetioECG draws SVG; requested as PNG since iluvi refuses SVG), rendered by AetioECG over gRPC (`grpc.ts`,
 client over the repo-root `proto/aetioecg/v1/ecg.proto` copy), enabled by `PROCEDURE_RESULT_ECG` and
 requiring `ECG_GRPC_ADDRESS`; its probe calls `ListOptions` and the SCP-ECG codes it returns become
 the planner's enum for `input.statements`. Limit it to ECG procedures with the per-procedure

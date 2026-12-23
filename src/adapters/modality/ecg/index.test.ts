@@ -5,7 +5,7 @@ import { ECG_PROTO } from "./grpc.js";
 import type { EcgClient } from "./grpc.js";
 import { ecgModule, ecgProvider } from "./index.js";
 
-const SVG = "<svg/>";
+const PNG = Buffer.from("\x89PNG\r\n\x1a\n", "latin1");
 const requests: unknown[] = [];
 let server: grpc.Server;
 let env: { ECG_GRPC_ADDRESS: string };
@@ -42,7 +42,7 @@ beforeAll(async () => {
       cb: grpc.sendUnaryData<unknown>
     ) => {
       requests.push(call.request);
-      cb(null, { mimeType: "image/svg+xml", image: Buffer.from(SVG) });
+      cb(null, { mimeType: "image/png", image: PNG });
     },
   });
   const port = await new Promise<number>((resolve, reject) =>
@@ -58,7 +58,7 @@ beforeAll(async () => {
 afterAll(() => server.forceShutdown());
 
 describe("ecgModule", () => {
-  it("probes the codes into the grammar and renders an SVG over gRPC", async () => {
+  it("probes the codes into the grammar and renders a PNG over gRPC", async () => {
     const options = await ecgModule.probe!(env);
     const provider = ecgModule.create(env, {} as never, "ECG.", options);
 
@@ -71,7 +71,7 @@ describe("ecgModule", () => {
       }).success
     ).toBe(false);
 
-    const [svg] = await provider.render(
+    const [png] = await provider.render(
       [
         {
           input: { statements: ["AFIB"], sex: "female", age: 67 },
@@ -80,11 +80,12 @@ describe("ecgModule", () => {
       ],
       {}
     );
-    expect(new TextDecoder().decode(svg)).toBe(SVG);
+    expect(Buffer.from(png!)).toEqual(PNG);
     expect(requests[0]).toMatchObject({
       statements: ["AFIB"],
       sex: "SEX_FEMALE",
       age: 67,
+      format: "IMAGE_FORMAT_PNG",
     });
   });
 

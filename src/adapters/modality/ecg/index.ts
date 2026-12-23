@@ -21,7 +21,7 @@ const EnvSchema = z.object({
 /**
  * Real 12-lead ECGs (PTB-XL) for the SCP-ECG statements the planner picks.
  * The codes come from `ListOptions` at startup, so the grammar only admits
- * what the server can serve. The SVG holds no text to translate.
+ * what the server can serve. The PNG holds no text to translate.
  */
 export function ecgProvider(
   client: EcgClient,
@@ -31,7 +31,7 @@ export function ecgProvider(
   const codes = options.statements.map((s) => s.code);
   return defineModalityProvider({
     id: "ecg",
-    mime: "image/svg+xml",
+    mime: "image/png",
     description: `${description} Statement codes: ${options.statements
       .map((s) => `${s.code} (${s.description})`)
       .join(", ")}.`,

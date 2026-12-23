@@ -19,4 +19,9 @@ export {
   allowedProviders,
   plansByKey,
 } from "./composition.js";
-export { renderPlan } from "./pipeline.js";
+export {
+  renderPlan,
+  checkPlan,
+  assertPlanRenderable,
+  FALLBACK_PROVIDER_ID,
+} from "./pipeline.js";

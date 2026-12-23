@@ -21,6 +21,10 @@ import type {
   ModalityPlan,
   ModalityProvider,
 } from "@/core/graph/shared/modality/ports.js";
+import { assertPlanRenderable } from "@/core/graph/shared/modality/pipeline.js";
+
+/** Planner retries; the last attempt keeps a plan its provider's `validate` rejects. */
+const PLAN_RETRIES = 2;
 
 /**
  * Plans anamnesis rendering: one LLM call, one content unit per catalogue
@@ -126,9 +130,23 @@ ${renderSchemaForPrompt(schema)}`
         JSON.stringify(result, null, 2)
       );
 
-      return result.plans;
+      const planned = Object.fromEntries(
+        Object.entries(plansByKey(result.plans)).map(([key, unit]) => [
+          key,
+          unit.requests,
+        ])
+      );
+      await assertPlanRenderable(
+        providers,
+        planned,
+        context,
+        runtime.log,
+        attempt === PLAN_RETRIES
+      );
+
+      return planned;
     },
-    2,
+    PLAN_RETRIES,
     0,
     (error, attempt) => {
       const msg = `[PlanAnamnesis] Attempt ${attempt} failed with error: ${error.message}`;
@@ -137,9 +155,7 @@ ${renderSchemaForPrompt(schema)}`
     }
   );
 
-  return Object.fromEntries(
-    Object.entries(plansByKey(plans)).map(([key, unit]) => [key, unit.requests])
-  );
+  return plans;
 }
 
 /**

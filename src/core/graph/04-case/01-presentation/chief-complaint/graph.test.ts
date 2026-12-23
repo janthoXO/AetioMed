@@ -15,6 +15,7 @@ import { InMemoryAnamnesisCatalog } from "@/adapters/catalog/anamnesis/index.js"
 import { InMemoryLabelCatalog } from "@/adapters/catalog/labels/index.js";
 import { InMemoryOutlineHeadingCatalog } from "@/adapters/catalog/outlineHeadings/index.js";
 import { InMemoryDiagnosisCatalog } from "@/adapters/catalog/diagnosis/index.js";
+import { planChiefComplaint } from "./gateway.js";
 import type { Case } from "@/core/graph/shared/domain/Case.js";
 
 // ─── Fakes ──────────────────────────────────────────────────────────────────
@@ -313,5 +314,51 @@ describe("createChiefComplaintProviders", () => {
 
     expect(systems[0]).toContain("referring physician");
     expect(systems[1]).toContain("clinical-chart voice");
+  });
+});
+
+describe("planChiefComplaint — provider validation", () => {
+  it("feeds a validate failure on attempt 0 into attempt 1's prompt", async () => {
+    const image: ModalityProvider<unknown> = {
+      ...imageProvider(),
+      validate: async (batch) =>
+        batch.map(({ input }) =>
+          (input as { prompt: string }).prompt === "bad"
+            ? "no such image"
+            : null
+        ),
+    };
+    const users: string[] = [];
+    const answers = ["bad", "good"];
+    const llm = {
+      structured: async (_call: unknown, p: { user: string }) => {
+        users.push(p.user);
+        return {
+          plans: {
+            chiefComplaint: {
+              requests: [
+                {
+                  provider: "image",
+                  input: { prompt: answers[users.length - 1] },
+                  alt: "x",
+                },
+              ],
+            },
+          },
+        };
+      },
+    } as unknown as LlmPort;
+
+    const plan = await planChiefComplaint(
+      buildFakeRuntime(llm),
+      undefined,
+      SECTIONS,
+      [textProvider(), image]
+    );
+
+    expect(users).toHaveLength(2);
+    expect(users[0]).not.toContain("no such image");
+    expect(users[1]).toContain("no such image");
+    expect(plan.chiefComplaint![0]!.input).toEqual({ prompt: "good" });
   });
 });

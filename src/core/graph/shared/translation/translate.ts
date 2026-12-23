@@ -90,14 +90,17 @@ export async function translateTermsKeyed(
   );
 }
 
-const KEYED_RECORD_FORMAT_INSTRUCTION = `Return ONLY a JSON object with exactly the same keys as the input, each mapped to the translation of its value:
-{ "key1": "translation of value1", "key2": "translation of value2" }
-Do not add, remove, merge, rename, or reorder the keys. Return ONLY the JSON object, no additional text.`;
+const KEYED_RECORD_FORMAT_INSTRUCTION = `Each input id maps to an object with a "context" (context only, never translate it) and a "value". Return ONLY a JSON object with exactly the same ids, each mapped to the translation of its "value":
+{ "0": "translation of value 0", "1": "translation of value 1" }
+Do not add, remove, merge, rename, or reorder the ids. Return ONLY the JSON object, no additional text.`;
 
 /**
  * Translates keyed map of text values in one call into `{ key: translation }`.
  * Unlike {@link translateTermsKeyed}, key is a stable identifier (path/field
- * name), not the source text; correspondence by key membership.
+ * name), not the source text. Keys are sent to the model as context only
+ * (`formatContext`, default the key itself); the grammar sees ids "0".."n-1",
+ * since caller keys like `nodeKey` JSON arrays make escaped, unreadable
+ * grammar keys. Ids are mapped back to keys in code.
  */
 export async function translateRecordKeyed(
   runtime: GraphRuntime,
@@ -108,13 +111,17 @@ export async function translateRecordKeyed(
     /** Extra user-prompt lines, e.g. `Target language: German`. */
     contextLines: string[];
     values: Record<string, string>;
+    /** How a key is shown to the model as context; default: the key itself. */
+    formatContext?: (key: string) => string;
     context?: RequestContext | undefined;
   }
 ): Promise<Record<string, string>> {
   const { logTag, taskDescription, contextLines, values, context } = opts;
+  const formatContext = opts.formatContext ?? ((key: string) => key);
 
   const keys = Object.keys(values);
   if (keys.length === 0) return {};
+  const ids = keys.map((_, i) => String(i));
 
   const systemPrompt = buildPrompt(
     section("Role", taskDescription),
@@ -122,7 +129,17 @@ export async function translateRecordKeyed(
   );
   const baseUserPrompt = buildPrompt(
     ...contextLines,
-    section("Values to translate", JSON.stringify(values))
+    section(
+      "Values to translate",
+      JSON.stringify(
+        Object.fromEntries(
+          keys.map((k, i) => [
+            ids[i],
+            { context: formatContext(k), value: values[k] },
+          ])
+        )
+      )
+    )
   );
 
   console.debug(
@@ -141,7 +158,7 @@ export async function translateRecordKeyed(
               ? `\n\nPrevious generation error: ${summarizeValidationError(previousError)}`
               : ""),
         },
-        keyedTranslationSchema(keys),
+        keyedTranslationSchema(ids),
         context
       );
 
@@ -150,7 +167,7 @@ export async function translateRecordKeyed(
         response
       );
 
-      return response;
+      return Object.fromEntries(keys.map((k, i) => [k, response[ids[i]!]!]));
     },
     2,
     0,

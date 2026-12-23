@@ -104,9 +104,7 @@ describe("translateRestValues — no bytes reach the prompt", () => {
     };
     const values = caseTextMap(oneProcedureCase);
     const runtime = fakeRuntime([
-      JSON.stringify({
-        "procedures.0.result.0.alt": "Radiographie PA du thorax.",
-      }),
+      JSON.stringify({ "0": "Radiographie PA du thorax." }),
     ]);
 
     await translateRestValues(runtime, { values, language: "fr" });
@@ -180,11 +178,7 @@ describe("translateProcedureNodesFromEnglish — cache-first, unchanged", () => 
       saveTranslations: (map) => void saved.push(map),
     };
     const runtime = withCatalogs(
-      fakeRuntime([
-        JSON.stringify({
-          [nodeKey(["Cardiology", "Chest X-ray"])]: "Röntgen-Thorax",
-        }),
-      ]),
+      fakeRuntime([JSON.stringify({ "0": "Röntgen-Thorax" })]),
       { procedures: catalog }
     );
 

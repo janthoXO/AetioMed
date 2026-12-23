@@ -37,6 +37,9 @@ export function ecgProvider(
       statements: z
         .array(z.enum(codes))
         .min(1)
+        // A real 12-lead report carries a handful of statements, and an
+        // unbounded enum array is where a looping model never stops.
+        .max(5)
         .describe(
           'SCP-ECG statement codes the ECG must show, e.g. ["AFIB"] or ["IMI", "SR"]; ["NORM"] for a normal ECG'
         ),

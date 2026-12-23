@@ -14,6 +14,8 @@ import type { RequestContext } from "@/core/graph/utils/context.js";
 import type { Config } from "@/core/graph/config.js";
 import type { LlmPort, LlmRole, LlmTemperature } from "@/core/graph/runtime.js";
 import { portableSchema } from "./portableSchema.js";
+import { googleSchema, openAiSchema } from "./providerSchemas.js";
+import { createLoopWatchdog, RepetitionLoopError } from "./loopWatchdog.js";
 
 /** Fixed policy classes, not configuration. */
 const TEMPERATURE_BY_CLASS: Record<LlmTemperature, number> = {
@@ -38,6 +40,47 @@ export function createLlmPort(config: Config): LlmPort {
 
 const OLLAMA_NUM_CTX = 16384;
 
+/** True when every array node in the portable JSON Schema declares `maxItems`. */
+function allArraysBounded(schema: Record<string, unknown>): boolean {
+  if (!schema || typeof schema !== "object") return true;
+  const isArray =
+    schema.type === "array" ||
+    (Array.isArray(schema.type) && schema.type.includes("array"));
+  if (isArray && schema.maxItems === undefined) return false;
+  if (schema.properties) {
+    for (const child of Object.values(
+      schema.properties as Record<string, Record<string, unknown>>
+    )) {
+      if (!allArraysBounded(child)) return false;
+    }
+  }
+  if (Array.isArray(schema.items)) {
+    for (const child of schema.items as Record<string, unknown>[]) {
+      if (!allArraysBounded(child)) return false;
+    }
+  } else if (schema.items && typeof schema.items === "object") {
+    if (!allArraysBounded(schema.items as Record<string, unknown>))
+      return false;
+  }
+  for (const key of ["anyOf", "oneOf", "allOf"] as const) {
+    if (schema[key]) {
+      for (const child of schema[key] as Record<string, unknown>[]) {
+        if (!allArraysBounded(child)) return false;
+      }
+    }
+  }
+  for (const key of ["$defs", "definitions"] as const) {
+    if (schema[key]) {
+      for (const child of Object.values(
+        schema[key] as Record<string, Record<string, unknown>>
+      )) {
+        if (!allArraysBounded(child)) return false;
+      }
+    }
+  }
+  return true;
+}
+
 /** `LlmPort` over any LangChain chat-model factory. Real port uses `getLLM`; tests pass a fake model. */
 export function chatModelLlmPort(
   modelFor: (
@@ -46,27 +89,54 @@ export function chatModelLlmPort(
   ) => BaseChatModel
 ): LlmPort {
   return {
-    async structured<T>(
-      call: { role: LlmRole; temperature: LlmTemperature },
+    async structured<S extends z.ZodObject>(
+      call: {
+        role: LlmRole;
+        temperature: LlmTemperature;
+        allowBoundedRepeats?: boolean;
+      },
       prompt: { system: string; user: string },
-      schema: z.ZodType<T>,
+      schema: S,
       context?: RequestContext
-    ): Promise<T> {
-      // Lossless, provider-independent grammar; per-provider native mode is
+    ): Promise<z.output<S>> {
+      // Provider-independent check; per-provider delta and native mode are
       // `getLLM`'s `structuredVia`.
       const portable = portableSchema(
         toJsonSchema(schema) as Record<string, unknown>
       );
+      // Streamed tokens go through the loop watchdog; a loop aborts the call
+      // and surfaces as RepetitionLoopError for the gateway's retry.
+      const allowBoundedRepeats =
+        call.allowBoundedRepeats === true && allArraysBounded(portable);
+      const watchdog = createLoopWatchdog(undefined, { allowBoundedRepeats });
+      const stop = new AbortController();
+      let loop: ReturnType<typeof watchdog.feed> = null;
       const result = await modelFor(call, context?.llmConfig)
-        .withStructuredOutput(portable.schema)
+        .withStructuredOutput(portable)
         .invoke(
           [new SystemMessage(prompt.system), new HumanMessage(prompt.user)],
-          context?.signal !== undefined ? { signal: context.signal } : undefined
+          {
+            signal: context?.signal
+              ? AbortSignal.any([context.signal, stop.signal])
+              : stop.signal,
+            callbacks: [
+              {
+                handleLLMNewToken(token: string) {
+                  if (loop) return;
+                  loop = watchdog.feed(token);
+                  if (loop) stop.abort();
+                },
+              },
+            ],
+          }
         )
-        .catch((error: Error) => handleLangchainError(error));
+        .catch((error: Error) => {
+          if (loop) throw new RepetitionLoopError(loop);
+          return handleLangchainError(error);
+        });
       // Not every provider's parser validates against the schema; gateways'
       // retries rely on a validation error here.
-      return schema.parse(portable.unwrap(result));
+      return schema.parse(result);
     },
     async text(call, prompt, context) {
       const result = await modelFor(call, {
@@ -165,10 +235,13 @@ function getLLM(
         apiKey: fullConfig.apiKey,
         model: fullConfig.model,
         temperature,
+        // Streams tokens to the loop watchdog (Ollama always streams).
+        streaming: true,
       };
       // Native `responseJsonSchema`; LangChain's default is tool calling.
       chat = structuredVia(new ChatGoogle(googleConfig), {
         method: "jsonSchema",
+        transformSchema: googleSchema,
       });
       break;
     }
@@ -205,6 +278,7 @@ function getLLM(
       chat = structuredVia(new ChatOpenAI(openAIConfig), {
         method: "jsonSchema",
         strict: true,
+        transformSchema: openAiSchema,
       });
       break;
     }
@@ -219,18 +293,30 @@ function getLLM(
  * Pins how `model.withStructuredOutput` asks this provider for structured
  * output (`config`: native mode, strict where it exists) — overridden on the
  * instance so `getLLM` still returns a plain `BaseChatModel`. The schema it
- * receives is already {@link portableSchema}'s lossless rewrite (the port does
- * that); a provider that rejects some keyword (Anthropic: bounds) adds its
- * lossy rewrite here.
+ * receives is already {@link portableSchema}-checked (the port does that);
+ * `transformSchema` is the provider's delta (`providerSchemas.ts`).
  */
 function structuredVia(
   model: BaseChatModel,
-  config: { method: "jsonSchema"; strict?: boolean }
+  config: {
+    method: "jsonSchema";
+    strict?: boolean;
+    transformSchema?: (
+      schema: Record<string, unknown>
+    ) => Record<string, unknown>;
+  }
 ): BaseChatModel {
+  const { transformSchema, ...nativeConfig } = config;
   const native = model.withStructuredOutput.bind(model);
   model.withStructuredOutput = ((
     schema: Parameters<typeof native>[0],
     callConfig?: Parameters<typeof native>[1]
-  ) => native(schema, { ...callConfig, ...config })) as typeof native;
+  ) =>
+    native(
+      transformSchema
+        ? transformSchema(schema as Record<string, unknown>)
+        : schema,
+      { ...callConfig, ...nativeConfig }
+    )) as typeof native;
   return model;
 }

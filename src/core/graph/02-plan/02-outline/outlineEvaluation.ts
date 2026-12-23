@@ -9,7 +9,6 @@ export const OutlineEvaluationSchema = z.object({
     ),
   reasons: z
     .array(z.string())
-    .default([])
     .describe(
       "specific, concrete problems found — obviousness or consistency (empty if accepted)"
     ),

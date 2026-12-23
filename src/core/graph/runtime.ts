@@ -53,12 +53,22 @@ export interface LlmPort {
    * One structured-output call: system + user message, parsed against `schema`. Per-call `context`
    * carries the `llmConfig` override (`ALLOW_LLMS` pick) and the abort signal.
    */
-  structured<T>(
-    call: { role: LlmRole; temperature: LlmTemperature },
+  structured<S extends z.ZodObject>(
+    call: {
+      role: LlmRole;
+      temperature: LlmTemperature;
+      /**
+       * When true and every array in the schema declares `maxItems`, the loop
+       * watchdog allows repeated JSON elements so bounded arrays terminate cleanly
+       * (for deduplication on the final retry) while still aborting whitespace
+       * runaways and loops inside a single unbounded string field.
+       */
+      allowBoundedRepeats?: boolean;
+    },
     prompt: { system: string; user: string },
-    schema: z.ZodType<T>,
+    schema: S & PortableCheck<S>,
     context?: RequestContext
-  ): Promise<T>;
+  ): Promise<z.output<S>>;
   /** One free-text call (no structured output); returns the message text. */
   text(
     call: { role: LlmRole; temperature: LlmTemperature },
@@ -66,6 +76,39 @@ export interface LlmPort {
     context?: RequestContext
   ): Promise<string>;
 }
+
+type IsAny<T> = 0 extends 1 & T ? true : false;
+type PortableError<M extends string> = { readonly __portableSchemaError: M };
+
+/**
+ * Compile-time half of the adapter's `portableSchema` check: the first
+ * construct in `S` no strict structured-output provider accepts, or `never`.
+ * Sees what the type says; a widened (`ZodTypeAny`, `any` shape) part of a
+ * dynamically built schema passes here and is checked at runtime instead.
+ */
+export type PortableIssue<S> =
+  IsAny<S> extends true
+    ? never
+    : S extends z.ZodOptional
+      ? PortableError<"use .nullable() instead of .optional()">
+      : S extends z.ZodDefault
+        ? PortableError<"drop .default(): every property is required">
+        : S extends z.ZodRecord
+          ? PortableError<"no z.record(): spell the keys out in a z.object">
+          : S extends z.ZodObject<infer Shape>
+            ? { [K in keyof Shape]: PortableIssue<Shape[K]> }[keyof Shape]
+            : S extends z.ZodArray<infer E>
+              ? PortableIssue<E>
+              : S extends z.ZodNullable<infer E>
+                ? PortableIssue<E>
+                : S extends z.ZodUnion<infer O>
+                  ? PortableIssue<O[number]>
+                  : never;
+
+/** `unknown` (no constraint) for a portable schema, else the error to show. */
+export type PortableCheck<S> = [PortableIssue<S>] extends [never]
+  ? unknown
+  : PortableIssue<S>;
 
 export interface Logger {
   info(msg: string): void;
